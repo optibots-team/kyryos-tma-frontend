@@ -339,7 +339,7 @@ export default function EventDetails({ onNavigate, eventId }: EventDetailsProps)
                       title={pool.name || undefined}
                     >
                       <div
-                        className="h-full rounded-full transition-all duration-1000 ease-out"
+                        className="h-full rounded-full transition-all duration-1000 ease-out ml-auto"
                         style={{ width: `${pct}%`, backgroundColor: POOL_COLORS[i % POOL_COLORS.length] }}
                       ></div>
                     </div>
