@@ -25,6 +25,7 @@ interface ScanResult {
 }
 
 function parseAccessCategory(v: unknown): AccessCategory | null {
+  return null; 
   const s = typeof v === 'string' ? v.trim().toUpperCase() : '';
   if (s === 'TABLES') return 'TABLE'; // на всякий случай
   return s === 'FAN' || s === 'YBC' || s === 'TABLE' ? s : null;
