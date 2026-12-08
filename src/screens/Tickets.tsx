@@ -31,6 +31,7 @@ const ACCESS_STYLES: Record<AccessCategory, { bar: string; ring: string; expande
   },
 };
 const getAccessCategory = (v: unknown): AccessCategory | null => {
+  return null; 
   const s = typeof v === 'string' ? v.trim().toUpperCase() : '';
   if (s === 'TABLES') return 'TABLE'; // на всякий случай, если бэкенд пришлёт во множественном числе
   return s === 'FAN' || s === 'YBC' || s === 'TABLE' ? s : null;
