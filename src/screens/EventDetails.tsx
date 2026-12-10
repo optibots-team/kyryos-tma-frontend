@@ -462,7 +462,7 @@ export default function EventDetails({ onNavigate, eventId }: EventDetailsProps)
                   {batchAvailable === 0 && !isGuestlist ? t('event_details_screen.sold_out_btn') : mainButtonText}
                 </button>
               </div>
-            )}/
+            )}
             
             {/* 🔑 «У меня есть код» — только когда все пулы распроданы (при наличии мест код вводится в окне покупки билета) */}
             {!isGuestlist && !event.sales_paused && batchAvailable === 0 && (
