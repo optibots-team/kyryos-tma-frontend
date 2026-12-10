@@ -462,9 +462,23 @@ export default function EventDetails({ onNavigate, eventId }: EventDetailsProps)
                   {batchAvailable === 0 && !isGuestlist ? t('event_details_screen.sold_out_btn') : mainButtonText}
                 </button>
               </div>
+            )}/
+            
+            {/* 🔑 «У меня есть код» — только когда все пулы распроданы (при наличии мест код вводится в окне покупки билета) */}
+            {!isGuestlist && !event.sales_paused && batchAvailable === 0 && (
+              <button
+                onClick={() => {
+                  setCodeMode(true);
+                  setPromoCode('');
+                  setPromoStatus('none');
+                  setShowModal(true);
+                }}
+                className="mt-3 w-full py-3.5 rounded-[1.5rem] bg-surface border border-outline-variant/50 text-on-surface font-headline font-black text-xs tracking-widest uppercase active:scale-95 transition-all"
+              >
+                {t('event_details_screen.have_code')}
+              </button>
             )}
-
-
+            
             {/* 🪑 Кнопка «Купить стол» — только если у ивента есть table_booking_url */}
             {event.table_booking_url && (
               <button
