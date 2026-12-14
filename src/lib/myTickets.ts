@@ -6,7 +6,7 @@
 //   200 → { success: true, tickets: [...поля как в tickets_full...], active_paid_count }
 //   401 → { success: false, code: 'UNAUTHORIZED' }
 //
-// Пока функция не выложена (404 / сеть), возвращаем null — экраны читают старым способом.
+// При ошибке сети возвращаем null. Прямого чтения таблиц билетов в приложении больше нет.
 // ============================================================
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -16,7 +16,7 @@ export type MyTicketsResult = { ok: boolean; tickets: any[]; activePaidCount: nu
 
 export async function fetchMyTickets(orderId?: string): Promise<MyTicketsResult | null> {
   const initData = window.Telegram?.WebApp?.initData || '';
-  if (!initData) return null; // вне Telegram подписи нет — используем старый способ
+  if (!initData) return null; // вне Telegram подписи нет — билеты не загрузить
   try {
     const res = await fetch(`${SUPABASE_URL}/functions/v1/my-tickets`, {
       method: 'POST',
@@ -27,7 +27,6 @@ export async function fetchMyTickets(orderId?: string): Promise<MyTicketsResult 
       },
       body: JSON.stringify({ init_data: initData, ...(orderId ? { order_id: orderId } : {}) }),
     });
-    if (res.status === 404) return null; // функция ещё не выложена
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data?.success === false) {
       return { ok: false, tickets: [], activePaidCount: 0, code: data?.code };
