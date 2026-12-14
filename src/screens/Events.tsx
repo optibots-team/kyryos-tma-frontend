@@ -3,6 +3,7 @@ import { ChevronRight, Ticket as TicketIcon, Info, MessageCircle, Megaphone } fr
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
 import { supabase } from '../lib/supabaseClient';
+import { fetchMyTickets } from '../lib/myTickets';
 
 interface EventsProps {
   onNavigate: (s: Screen) => void;
@@ -42,7 +43,12 @@ export default function Events({ onNavigate, onEventSelect }: EventsProps) {
 
         // Проверяем наличие активных билетов для плашки быстрого чекина
         const user = window.Telegram?.WebApp?.initDataUnsafe?.user;
-        if (user?.id) {
+        const mine = user?.id ? await fetchMyTickets() : null;
+        if (mine && mine.ok) {
+          // active_paid_count: оплаченные и не прошедшие билеты
+          setHasTicket(mine.activePaidCount > 0);
+        } else if (user?.id) {
+          // Запасной: прямой подсчёт (пока my-tickets не выложена)
           const { count } = await supabase
             .from('tickets')
             .select('*', { count: 'exact', head: true })
