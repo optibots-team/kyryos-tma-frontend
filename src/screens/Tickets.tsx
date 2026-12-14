@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { Ticket as TicketIcon, MapPin, Calendar, Clock, User, Tag, CheckCircle2, CalendarX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
-import { supabase } from '../lib/supabaseClient';
 import { Send } from 'lucide-react';
 import QRCode from 'react-qr-code';
 import { fetchMyTickets } from '../lib/myTickets';
@@ -87,7 +86,7 @@ export default function Tickets({
   const loadTickets = async (): Promise<any[] | null> => {
     if (!tgUser?.id) return null;
 
-    // 1) Новый способ: функция my-tickets по подписи init_data
+    // Билеты берём только из функции my-tickets (по подписи init_data)
     const r = await fetchMyTickets();
     if (r && r.ok) {
       const list = r.tickets
@@ -97,36 +96,24 @@ export default function Tickets({
       return list;
     }
 
-    // 2) Запасной: прямое чтение tickets_full (пока my-tickets не выложена)
-    try {
-      const { data, error } = await supabase
-        .from('tickets_full')
-        .select('*')
-        .eq('user_id', tgUser.id)
-        .in('status', ['paid', 'used'])
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      if (data) setTickets(data);
-      return data || [];
-    } catch (err) {
-      console.error("Error fetching tickets:", err);
-      return null;
-    }
+    if (r && !r.ok) console.error('[Tickets] my-tickets error:', r.code);
+    return null;
   };
 
   // 💳 После оплаты билеты создаёт вебхук Stripe через несколько секунд:
-  // опрашиваем список раз в 2,5 с до ~30 с, пока не появится билет этого заказа
+  // опрашиваем my-tickets с order_id раз в 2,5 с до ~30 с, пока не появятся билеты этого заказа
   useEffect(() => {
     if (!pendingOrderId) return;
     let stopped = false;
     let tries = 0;
-    const hasOrder = (list: any[] | null) => !!list?.some(tk => String(tk.order_id) === String(pendingOrderId));
     const tick = async () => {
       if (stopped) return;
       tries += 1;
-      const list = await loadTickets();
+      // Спрашиваем только билеты этого заказа
+      const r = await fetchMyTickets(pendingOrderId);
       if (stopped) return;
-      if (hasOrder(list)) {
+      if (r?.ok && r.tickets.length > 0) {
+        await loadTickets(); // обновляем весь список, чтобы новый билет появился на экране
         setPayState('ready');
         window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
         setTimeout(() => { setPayState(null); onPendingDone?.(); }, 4000);
