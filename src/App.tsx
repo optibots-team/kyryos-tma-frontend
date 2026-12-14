@@ -9,7 +9,6 @@ import Gallery from './screens/Gallery';
 import { AdminScanner } from './AdminScanner';
 import BottomNav from './components/BottomNav';
 import TopCurtain from './components/TopCurtain'; // 🌟 Импортируем верхнюю шторку Этапа 4
-import { supabase } from './lib/supabaseClient';
 import TicketTransferAccept from './components/TicketTransferAccept';
 import Registration from './screens/Registration';
 import { getStatus } from './lib/registration';
@@ -24,6 +23,10 @@ export default function App() {
   const [transferCode, setTransferCode] = useState<string | null>(null);
   // 📝 Регистрация при первом входе: null — проверяем статус, false — показать экран «Прежде чем начнём», true — всё ок
   const [registered, setRegistered] = useState<boolean | null>(null);
+  // 👤 Ответ update-profile → status (профиль, баллы, роль). Профиль рисуется из него сразу, без второго запроса
+  const [profileStatus, setProfileStatus] = useState<any>(null);
+  // 💳 Возврат после оплаты Stripe: startapp=paid_<order_id> → «Билет оформляется…» на вкладке билетов
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
 
   // Статус регистрации проверяем при каждом старте. Если сервер не ответил — не блокируем вход
   useEffect(() => {
@@ -32,8 +35,15 @@ export default function App() {
       setRegistered(true);
       return;
     }
+    // status с init_data сам создаёт пользователя (если его нет) и обновляет ник и имя из Telegram
     getStatus()
-      .then(({ ok, data }) => setRegistered(ok && data?.registered === false ? false : true))
+      .then(({ ok, data }) => {
+        if (ok && data) {
+          setProfileStatus(data);
+          if (data.role) setUserRole(data.role);
+        }
+        setRegistered(ok && data?.registered === false ? false : true);
+      })
       .catch(() => setRegistered(true));
   }, []);
 
@@ -77,45 +87,23 @@ export default function App() {
       setCurrentScreen('event-details');
     }
 
+    // Возврат после оплаты: startapp=paid_<order_id>
+    if (startParam && startParam.startsWith('paid_')) {
+      setPendingOrderId(startParam.slice(5));
+      setCurrentScreen('tickets');
+    }
+
     // Ссылка «Вам передали билет»: показываем окно с предложением принять
     if (startParam && startParam.startsWith('tr_')) {
       setTransferCode(startParam.slice(3));
     }
   }, []);
 
-  // Синхронизация и авто-регистрация пользователя
-  useEffect(() => {
-    async function syncUser() {
-      const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
-      
-      if (tgUser?.id) {
-        const { data, error } = await supabase
-          .from('users')
-          .select('role')
-          .eq('telegram_id', tgUser.id)
-          .single();
-        
-        if (error && error.code === 'PGRST116') {
-          const { data: newUser } = await supabase
-            .from('users')
-            .insert([{
-              telegram_id: tgUser.id,
-              username: tgUser.username || '',
-              first_name: tgUser.first_name || '',
-              last_name: tgUser.last_name || '',
-              role: 'user'
-            }])
-            .select('role')
-            .single();
-            
-          if (newUser) setUserRole(newUser.role);
-        } else if (data) {
-          setUserRole(data.role);
-        }
-      }
-    }
-    syncUser();
+  // Пользователь создаётся и обновляется на бэкенде через update-profile → status (см. выше).
+  // Прямой записи в users из приложения больше нет — бэкенд её закрыл.
 
+  // Старый вариант возврата после оплаты (?payment=success) — оставлен на всякий случай
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment') === 'success') {
       window.history.replaceState({}, '', window.location.pathname);
@@ -185,13 +173,21 @@ export default function App() {
       )}
       
       {currentScreen === 'about' && <AboutKyrios onNavigate={setCurrentScreen} />}
-      {currentScreen === 'tickets' && <Tickets onNavigate={setCurrentScreen} />}
+      {currentScreen === 'tickets' && (
+        <Tickets
+          onNavigate={setCurrentScreen}
+          pendingOrderId={pendingOrderId}
+          onPendingDone={() => setPendingOrderId(null)}
+        />
+      )}
       {currentScreen === 'gallery' && <Gallery onNavigate={setCurrentScreen} />}
       
       {currentScreen === 'profile' && (
         <Profile 
           onNavigate={setCurrentScreen} 
           userRole={userRole} 
+          status={profileStatus}
+          onStatus={setProfileStatus}
         />
       )}
       
