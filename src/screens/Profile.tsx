@@ -14,9 +14,11 @@ import {
 interface ProfileProps {
   onNavigate: (screen: Screen) => void;
   userRole: string | null;
+  status?: any;                     // последний ответ update-profile → status (из App), чтобы рисовать профиль сразу
+  onStatus?: (data: any) => void;   // сообщаем App свежий ответ, чтобы следующий заход был мгновенным
 }
 
-export default function Profile({ onNavigate, userRole }: ProfileProps) {
+export default function Profile({ onNavigate, userRole, status, onStatus }: ProfileProps) {
   const { t, i18n } = useTranslation();
   const rx = regTexts(i18n.language);
   const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
@@ -44,17 +46,34 @@ export default function Profile({ onNavigate, userRole }: ProfileProps) {
   const [savedContact, setSavedContact] = useState({ iso: 'PL', national: '', email: '' }); // последние сохранённые значения
   const [contactMsg, setContactMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // Заполняем экран из ответа status: баллы, стрик, Instagram, контакты, дата рождения
+  const applyStatus = (data: any) => {
+    if (!data) return;
+    setPoints(data.points || 0);
+    setStreak(data.streak_count || 0);
+    setFullName(data.full_name || '');
+    setInstaHandle(data.instagram || '');
+    setIsNameFilled(!!data.full_name);
+    setIsInstaFilled(!!data.instagram);
+    setMarketingValue(!!data.marketing_consent);
+    const p = data.phone ? splitPhone(data.phone) : { iso: 'PL', national: '' };
+    setContactIso(p.iso);
+    setContactNational(p.national);
+    setContactEmail(data.email || '');
+    setSavedContact({ iso: p.iso, national: p.national, email: data.email || '' });
+    setBirthDate(isoToBirth(data.birth_date));
+  };
+
   useEffect(() => {
+    // 1) сразу показываем то, что уже есть (ответ со старта приложения)
+    applyStatus(status);
+    // 2) в фоне берём свежие данные
     getStatus().then(({ ok, data }) => {
       if (!ok) return;
-      setMarketingValue(!!data.marketing_consent);
-      const p = data.phone ? splitPhone(data.phone) : { iso: 'PL', national: '' };
-      setContactIso(p.iso);
-      setContactNational(p.national);
-      setContactEmail(data.email || '');
-      setSavedContact({ iso: p.iso, national: p.national, email: data.email || '' });
-      setBirthDate(isoToBirth(data.birth_date));
+      applyStatus(data);
+      onStatus?.(data);
     }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleToggleMarketing = async () => {
@@ -99,28 +118,6 @@ export default function Profile({ onNavigate, userRole }: ProfileProps) {
   };
   const [xpNotify, setXpNotify] = useState<{show: boolean, msg: string}>({show: false, msg: ''});
 
-  useEffect(() => {
-    async function fetchUserData() {
-      if (tgUser?.id) {
-        const { data } = await supabase
-          .from('users')
-          .select('points, streak_count, full_name, instagram')
-          .eq('telegram_id', tgUser.id)
-          .single();
-        
-        if (data) {
-          setPoints(data.points || 0);
-          setStreak(data.streak_count || 0);
-          setFullName(data.full_name || '');
-          setInstaHandle(data.instagram || '');
-          setIsNameFilled(!!data.full_name);
-          setIsInstaFilled(!!data.instagram);
-        }
-      }
-    }
-    fetchUserData();
-  }, [tgUser?.id]);
-
   const handleSaveProfile = async () => {
     if (!tgUser?.id || saveLoading) return;
     setSaveLoading(true);
@@ -139,7 +136,8 @@ export default function Profile({ onNavigate, userRole }: ProfileProps) {
         },
         body: JSON.stringify({
           telegram_id: tgUser.id,
-          instagram: cleanInsta
+          instagram: cleanInsta,
+          init_data: window.Telegram?.WebApp?.initData || ''
         })
       });
 
