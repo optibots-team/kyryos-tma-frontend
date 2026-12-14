@@ -41,12 +41,31 @@ const getAccessCategory = (v: unknown): AccessCategory | null => {
 // UUID билета: в tickets_full поле называется ticket_id (запасные варианты — id / ticketId)
 const tid = (tk: any): string => tk?.ticket_id ?? tk?.id ?? tk?.ticketId;
 
-export default function Tickets({ onNavigate }: { onNavigate: (s: Screen) => void }) {
+// 💳 Тексты экрана «Билет оформляется…» после оплаты (RU/EN/UA)
+const PAY_TEXTS: Record<string, { pending: string; ready: string; slow: string }> = {
+  ru: { pending: 'Оплата прошла. Билет оформляется…', ready: 'Билет готов!', slow: 'Оплата прошла. Билет появится в списке в течение пары минут' },
+  en: { pending: 'Payment received. Issuing your ticket…', ready: 'Your ticket is ready!', slow: 'Payment received. Your ticket will appear here within a couple of minutes' },
+  ua: { pending: 'Оплата пройшла. Квиток оформлюється…', ready: 'Квиток готовий!', slow: 'Оплата пройшла. Квиток з’явиться у списку протягом кількох хвилин' },
+};
+
+export default function Tickets({
+  onNavigate,
+  pendingOrderId,
+  onPendingDone,
+}: {
+  onNavigate: (s: Screen) => void;
+  pendingOrderId?: string | null;
+  onPendingDone?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const tx = transferTexts(i18n.language);
   const [transferBusy, setTransferBusy] = useState<string | null>(null);
   const [tickets, setTickets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  // 💳 Статус заказа после оплаты: pending → ready | slow
+  const [payState, setPayState] = useState<'pending' | 'ready' | 'slow' | null>(pendingOrderId ? 'pending' : null);
+  const lang = (i18n.language || 'ru').slice(0, 2) === 'uk' ? 'ua' : (i18n.language || 'ru').slice(0, 2);
+  const px = PAY_TEXTS[lang] || PAY_TEXTS.en;
   
   const [expandedQr, setExpandedQr] = useState<string | null>(null);
   const [touchStart, setTouchStart] = useState<{x: number, y: number} | null>(null);
@@ -63,28 +82,63 @@ export default function Tickets({ onNavigate }: { onNavigate: (s: Screen) => voi
     }
   }
 
+  // Загружает список билетов и возвращает его (нужно для опроса после оплаты)
+  const loadTickets = async (): Promise<any[] | null> => {
+    if (!tgUser?.id) return null;
+    try {
+      const { data, error } = await supabase
+        .from('tickets_full')
+        .select('*')
+        .eq('user_id', tgUser.id)
+        .in('status', ['paid', 'used'])
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      if (data) setTickets(data);
+      return data || [];
+    } catch (err) {
+      console.error("Error fetching tickets:", err);
+      return null;
+    }
+  };
+
+  // 💳 После оплаты билеты создаёт вебхук Stripe через несколько секунд:
+  // опрашиваем список раз в 2,5 с до ~30 с, пока не появится билет этого заказа
+  useEffect(() => {
+    if (!pendingOrderId) return;
+    let stopped = false;
+    let tries = 0;
+    const hasOrder = (list: any[] | null) => !!list?.some(tk => String(tk.order_id) === String(pendingOrderId));
+    const tick = async () => {
+      if (stopped) return;
+      tries += 1;
+      const list = await loadTickets();
+      if (stopped) return;
+      if (hasOrder(list)) {
+        setPayState('ready');
+        window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+        setTimeout(() => { setPayState(null); onPendingDone?.(); }, 4000);
+        return;
+      }
+      if (tries >= 12) {
+        setPayState('slow');
+        onPendingDone?.();
+        return;
+      }
+      setTimeout(tick, 2500);
+    };
+    setTimeout(tick, 2500);
+    return () => { stopped = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingOrderId]);
+
   useEffect(() => {
     async function fetchTickets() {
       if (!tgUser?.id) {
         setLoading(false);
         return;
       }
-
-      try {
-        const { data, error } = await supabase
-          .from('tickets_full')
-          .select('*')
-          .eq('user_id', tgUser.id)
-          .in('status', ['paid', 'used'])
-          .order('created_at', { ascending: false });
-
-        if (error) throw error;
-        if (data) setTickets(data);
-      } catch (err) {
-        console.error("Error fetching tickets:", err);
-      } finally {
-        setLoading(false);
-      }
+      await loadTickets();
+      setLoading(false);
     }
 
     fetchTickets();
@@ -372,7 +426,27 @@ export default function Tickets({ onNavigate }: { onNavigate: (s: Screen) => voi
           </div>
         </div>
 
-        {tickets.length === 0 ? (
+        {/* 💳 После оплаты: «Билет оформляется…» → «Билет готов!» */}
+        {payState && (
+          <div
+            role="status"
+            className={`rounded-2xl px-5 py-4 flex items-center gap-3 border ${
+              payState === 'ready'
+                ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                : 'bg-surface border-outline-variant/40 text-on-surface'
+            }`}
+          >
+            {payState === 'pending' && (
+              <div className="w-5 h-5 shrink-0 border-[3px] border-[#A50021]/20 border-t-[#A50021] rounded-full animate-spin"></div>
+            )}
+            {payState === 'ready' && <CheckCircle2 className="w-5 h-5 shrink-0" />}
+            <p className="text-sm font-bold">
+              {payState === 'pending' ? px.pending : payState === 'ready' ? px.ready : px.slow}
+            </p>
+          </div>
+        )}
+
+        {tickets.length === 0 && payState !== 'pending' ? (
           <div className="bg-surface rounded-[2rem] p-8 text-center border border-outline-variant/40 shadow-sm animate-fade-up">
             <div className="w-16 h-16 mx-auto bg-surface-container rounded-2xl flex items-center justify-center mb-4">
               <TicketIcon className="w-8 h-8 text-on-surface-variant/50" />
