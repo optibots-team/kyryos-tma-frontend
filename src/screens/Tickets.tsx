@@ -5,6 +5,7 @@ import { Screen } from '../App';
 import { supabase } from '../lib/supabaseClient';
 import { Send } from 'lucide-react';
 import QRCode from 'react-qr-code';
+import { fetchMyTickets } from '../lib/myTickets';
 import { TRANSFER_ENABLED, createTransfer, cancelTransfer, openShare, transferTexts, notify } from '../lib/ticketTransfer';
 
 // 🎫 Категория доступа на билете (приходит из tickets_full.access_category).
@@ -85,6 +86,18 @@ export default function Tickets({
   // Загружает список билетов и возвращает его (нужно для опроса после оплаты)
   const loadTickets = async (): Promise<any[] | null> => {
     if (!tgUser?.id) return null;
+
+    // 1) Новый способ: функция my-tickets по подписи init_data
+    const r = await fetchMyTickets();
+    if (r && r.ok) {
+      const list = r.tickets
+        .filter((tk: any) => tk.status === 'paid' || tk.status === 'used')
+        .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      setTickets(list);
+      return list;
+    }
+
+    // 2) Запасной: прямое чтение tickets_full (пока my-tickets не выложена)
     try {
       const { data, error } = await supabase
         .from('tickets_full')
