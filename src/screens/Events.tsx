@@ -43,19 +43,11 @@ export default function Events({ onNavigate, onEventSelect }: EventsProps) {
 
         // Проверяем наличие активных билетов для плашки быстрого чекина
         const user = window.Telegram?.WebApp?.initDataUnsafe?.user;
+        // Без order_id: active_paid_count по всем билетам пользователя
         const mine = user?.id ? await fetchMyTickets() : null;
         if (mine && mine.ok) {
           // active_paid_count: оплаченные и не прошедшие билеты
           setHasTicket(mine.activePaidCount > 0);
-        } else if (user?.id) {
-          // Запасной: прямой подсчёт (пока my-tickets не выложена)
-          const { count } = await supabase
-            .from('tickets')
-            .select('*', { count: 'exact', head: true })
-            .eq('user_id', user.id)
-            .eq('status', 'paid');
-            
-          setHasTicket((count || 0) > 0);
         }
       } catch (err) {
         console.error("Error fetching events:", err);
