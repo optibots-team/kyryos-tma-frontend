@@ -95,7 +95,7 @@ async function call(body: Record<string, unknown>) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${session?.access_token || (supabase as any).supabaseKey}`,
     },
-    body: JSON.stringify({ telegram_id: tgId, ...body }),
+    body: JSON.stringify({ telegram_id: tgId, init_data: window.Telegram?.WebApp?.initData || '', ...body }),
   });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok && data?.success !== false, data };
