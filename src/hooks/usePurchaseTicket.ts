@@ -33,7 +33,7 @@ export function usePurchaseTicket() {
           'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
         },
         body: JSON.stringify({
-          telegram_id:    user.id,
+          telegram_id:    user.id,           init_data:      window.Telegram?.WebApp?.initData || '',
           // Только по коду: ticket_type_id не нужен, тип берётся из кода; id события идёт в поле tier_id
           ...(ticketTypeId ? { ticket_type_id: ticketTypeId, quantity } : { tier_id: opts?.eventId, quantity }),
           ...(opts?.paymentMethod ? { payment_method: opts.paymentMethod } : {}),
