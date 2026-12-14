@@ -101,11 +101,11 @@ async function call(body: Record<string, unknown>) {
   return { ok: res.ok && data?.success !== false, data };
 }
 
-export const getStatus = () => call({ action: 'status' });
+export const getStatus = () => call({ action: 'status', init_data: window.Telegram?.WebApp?.initData || '' });
 
 export const registerUser = (p: {
   first_name: string; last_name: string; phone: string; email: string; birth_date: string;
-}) => call({ action: 'register', ...p, data_consent: true });
+}) => call({ action: 'register', ...p, data_consent: true, init_data: window.Telegram?.WebApp?.initData || '' });
 
 export const setMarketing = (value: boolean) => call({ action: 'set_marketing', marketing_consent: value });
 
