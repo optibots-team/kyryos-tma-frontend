@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
 import { supabase } from '../lib/supabaseClient';
 import { Send } from 'lucide-react';
+import QRCode from 'react-qr-code';
 import { TRANSFER_ENABLED, createTransfer, cancelTransfer, openShare, transferTexts, notify } from '../lib/ticketTransfer';
 
 // 🎫 Категория доступа на билете (приходит из tickets_full.access_category).
@@ -183,10 +184,14 @@ export default function Tickets({ onNavigate }: { onNavigate: (s: Screen) => voi
                 onClick={() => setExpandedQr(ticket.ticket_code)}
                 className={`relative w-48 h-48 bg-white rounded-3xl p-4 mb-6 transition-all shadow-[0_0_30px_rgba(255,255,255,0.15)] cursor-pointer active:scale-95 ${accessCategory ? `ring-4 ${ACCESS_STYLES[accessCategory].ring}` : ''}`}
               >
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${ticket.ticket_code}&color=000000&bgcolor=ffffff`}
-                  alt="QR Code"
-                  className="w-full h-full object-contain mix-blend-multiply"
+                {/* QR рисуется прямо в приложении, без интернета и сторонних сервисов */}
+                <QRCode
+                  value={String(ticket.ticket_code || '')}
+                  level="M"
+                  fgColor="#000000"
+                  bgColor="#ffffff"
+                  style={{ width: '100%', height: '100%' }}
+                  viewBox="0 0 256 256"
                 />
               </div>
             ) : (
@@ -419,10 +424,13 @@ export default function Tickets({ onNavigate }: { onNavigate: (s: Screen) => voi
               </p>
               
               <div className={`w-full max-w-sm aspect-square bg-white rounded-3xl p-4 ${expandedCategory ? `ring-8 ${ACCESS_STYLES[expandedCategory].expandedRing}` : ''}`}>
-                <img 
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${expandedQr}&color=000000&bgcolor=ffffff`}
-                  alt="Expanded QR Code" 
-                  className="w-full h-full object-contain mix-blend-multiply"
+                <QRCode
+                  value={String(expandedQr || '')}
+                  level="M"
+                  fgColor="#000000"
+                  bgColor="#ffffff"
+                  style={{ width: '100%', height: '100%' }}
+                  viewBox="0 0 256 256"
                 />
               </div>
             </div>
