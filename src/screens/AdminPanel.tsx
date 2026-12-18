@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
+import AdminGuests from '../components/AdminGuests';
 
 interface AdminPanelProps {
   onNavigate: (s: Screen) => void;
@@ -26,7 +27,7 @@ interface LiveData {
 }
 
 export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminPanelProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const initData = window.Telegram?.WebApp?.initData || '';
   const BASE_URL = 'https://uuxgtpzfxymhyekeuryf.supabase.co/functions/v1/admin-api';
 
@@ -35,11 +36,12 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
   // promoter — урезанная панель: только Codes + Stats (свои)
   // hostess — вообще не должна попадать в Admin Panel (у неё только Scanner,
   // см. Profile.tsx), но на всякий случай оставляем defensive-редирект ниже
-  const getAccessibleTabs = (r: string | null): Array<'live' | 'stats' | 'users' | 'broadcast' | 'codes' | 'access'> => {
+  const getAccessibleTabs = (r: string | null): Array<'live' | 'guests' | 'stats' | 'users' | 'broadcast' | 'codes' | 'access'> => {
     const admin = r === 'admin';
     const promoter = r === 'promoter';
-    const tabs: Array<'live' | 'stats' | 'users' | 'broadcast' | 'codes' | 'access'> = [];
+    const tabs: Array<'live' | 'guests' | 'stats' | 'users' | 'broadcast' | 'codes' | 'access'> = [];
     if (admin) tabs.push('live');
+    if (admin || promoter) tabs.push('guests'); // 👥 Гости: список, итоги, ручная отметка входа
     if (admin || promoter) tabs.push('stats');
     if (admin) tabs.push('users');
     if (admin) tabs.push('broadcast');
@@ -49,7 +51,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
   };
 
   const [role, setRole] = useState<string | null>(initialRole);
-  const [activeTab, setActiveTab] = useState<'codes' | 'stats' | 'users' | 'broadcast' | 'live' | 'access'>(
+  const [activeTab, setActiveTab] = useState<'codes' | 'stats' | 'users' | 'broadcast' | 'live' | 'access' | 'guests'>(
     () => getAccessibleTabs(initialRole)[0] || 'codes'
   );
   const [userChangedTab, setUserChangedTab] = useState(false);
@@ -93,7 +95,8 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
   const [broadcastImg, setBroadcastImg] = useState('');
   const [audienceType, setAudienceType] = useState<'all' | 'event_buyers' | 'selected'>('all');
   const [broadcastHistory, setBroadcastHistory] = useState<BroadcastJob[]>([]);
-  const [workerProgress, setWorkerProgress] = useState<{ current: number; total: number } | null>(null);
+  const [workerProgress, setWorkerProgress] = useState<{ current: number; total: number; failed?: number } | null>(null);
+  const broadcastPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
 
@@ -125,7 +128,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
     }
   }, [role]);
 
-  const handleTabClick = (tab: 'codes' | 'stats' | 'users' | 'broadcast' | 'live' | 'access') => {
+  const handleTabClick = (tab: 'codes' | 'stats' | 'users' | 'broadcast' | 'live' | 'access' | 'guests') => {
     setUserChangedTab(true);
     setActiveTab(tab);
     if (tab === 'access') fetchAdmins();
@@ -344,24 +347,41 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
     } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
+  // 📣 Рассылка идёт на сервере: запускаем start_broadcast и раз в 5 секунд опрашиваем broadcast_status.
+  // Вкладку можно закрыть — отправка продолжится.
   const processJob = async (jobId: string) => {
     try {
-      const res = await fetch(`https://uuxgtpzfxymhyekeuryf.supabase.co/functions/v1/broadcast-worker?key=kyrios2024admin&job_id=${jobId}`);
-      const data = await res.json();
-      setWorkerProgress({ current: data.total_sent, total: data.total });
-
-      if (!data.done) {
-        return processJob(jobId);
-      } else {
-        showSuccess(t('admin_panel_screen.broadcast_complete', { count: data.total_sent }));
-        setWorkerProgress(null);
-        fetchBroadcastHistory();
-      }
+      await apiRequest('start_broadcast', { job_id: jobId });
     } catch (err: any) {
-      showError(t('admin_panel_screen.worker_failed', { msg: err.message }));
       setWorkerProgress(null);
+      return; // apiRequest уже показал ошибку
     }
+    const poll = async () => {
+      try {
+        const data = await apiRequest('broadcast_status', { job_id: jobId });
+        const job = data.job || {};
+        const sent = Number(job.sent_count) || 0;
+        const failed = Number(job.failed_count) || 0;
+        const total = Number(job.total_recipients) || 0;
+        setWorkerProgress({ current: sent + failed, total, failed });
+        if (job.status === 'completed') {
+          showSuccess(t('admin_panel_screen.broadcast_complete', { count: sent }));
+          setWorkerProgress(null);
+          fetchBroadcastHistory();
+          return;
+        }
+        broadcastPollRef.current = setTimeout(poll, 5000);
+      } catch (err: any) {
+        setWorkerProgress(null);
+      }
+    };
+    poll();
   };
+
+  // Останавливаем опрос рассылки, если панель закрыли (сама рассылка продолжится на сервере)
+  useEffect(() => () => {
+    if (broadcastPollRef.current) clearTimeout(broadcastPollRef.current);
+  }, []);
 
   const insertEmoji = (emoji: string) => {
     setBroadcastText(prev => prev + emoji);
@@ -447,12 +467,15 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
         <div className="mx-6 mt-4 p-4 bg-zinc-900 text-white rounded-2xl space-y-2">
           <div className="flex justify-between text-[10px] font-mono uppercase tracking-widest text-zinc-400">
             <span>{t('admin_panel_screen.pipeline_broadcasting')}</span>
-            <span>{Math.round((workerProgress.current / workerProgress.total) * 100)}%</span>
+            <span>{workerProgress.total ? Math.round((workerProgress.current / workerProgress.total) * 100) : 0}%</span>
           </div>
           <div className="w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
-            <div className="bg-red-600 h-full transition-all duration-300" style={{ width: `${(workerProgress.current / workerProgress.total) * 100}%` }} />
+            <div className="bg-red-600 h-full transition-all duration-300" style={{ width: `${workerProgress.total ? (workerProgress.current / workerProgress.total) * 100 : 0}%` }} />
           </div>
           <p className="text-[10px] font-mono text-center text-zinc-500">{t('admin_panel_screen.profiles_arrayed', { current: workerProgress.current, total: workerProgress.total })}</p>
+          {!!workerProgress.failed && (
+            <p className="text-[10px] font-mono text-center text-red-500">✕ {workerProgress.failed}</p>
+          )}
         </div>
       )}
 
@@ -461,6 +484,11 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
         {isAdmin && (
           <button onClick={() => handleTabClick('live')} className={`flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider shrink-0 transition-all ${activeTab === 'live' ? 'bg-primary text-on-primary shadow-md' : 'bg-surface border border-outline-variant/40 text-on-surface-variant'}`}>
             <Activity size={14} /> {t('admin_panel_screen.tab_live')}
+          </button>
+        )}
+        {(isAdmin || isPromoter) && (
+          <button onClick={() => handleTabClick('guests')} className={`flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider shrink-0 transition-all ${activeTab === 'guests' ? 'bg-primary text-on-primary shadow-md' : 'bg-surface border border-outline-variant/40 text-on-surface-variant'}`}>
+            <UserCheck size={14} /> {({ en: 'Guests', ua: 'Гості', uk: 'Гості' } as Record<string, string>)[(i18n.language || 'ru').slice(0, 2)] || 'Гости'}
           </button>
         )}
         {(isAdmin || isPromoter) && (
@@ -493,6 +521,11 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
       {/* VIEWPORT AREA */}
       <main className="px-6 py-6 space-y-6">
         
+        {/* TAB: GUESTS */}
+        {activeTab === 'guests' && (isAdmin || isPromoter) && (
+          <AdminGuests role={role} />
+        )}
+
         {/* TAB: CODES */}
         {activeTab === 'codes' && (isAdmin || isPromoter) && (
           <div className="space-y-6">
