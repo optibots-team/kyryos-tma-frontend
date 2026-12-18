@@ -9,6 +9,7 @@
 // ============================================================
 
 import { useState, useCallback, useEffect } from 'react'
+import AdminGuests from './components/AdminGuests';
 import { supabase } from './lib/supabaseClient'
 
 type UserRole = string | null;
@@ -51,11 +52,13 @@ export function AdminScanner({ userRole }: AdminScannerProps) {
     return null
   }
 
-  return <ScannerView />
+  return <ScannerView userRole={userRole} />
 }
 
-function ScannerView() {
+function ScannerView({ userRole }: { userRole: UserRole }) {
   const [scanResult, setScanResult] = useState<ScanResult>({ state: 'idle' })
+  // 👥 «Найти гостя»: список гостей с ручной отметкой входа
+  const [showGuests, setShowGuests] = useState(false)
 
   // ── 🔒 Выбор мероприятия, для которого идёт сканирование ──
   const [events, setEvents] = useState<EventOption[]>([])
@@ -201,6 +204,14 @@ function ScannerView() {
 
   const selectedEvent = events.find(e => e.id === selectedEventId);
 
+  if (showGuests) {
+    return (
+      <div className="min-h-screen bg-background px-6 pt-[calc(1.5rem+var(--safe-top))] pb-32">
+        <AdminGuests role={userRole} onClose={() => setShowGuests(false)} />
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col items-center justify-center gap-6 p-6 min-h-screen bg-gray-950">
       <div className="w-full max-w-sm text-center">
@@ -250,6 +261,14 @@ function ScannerView() {
         "
       >
         {scanResult.state === 'loading' ? 'Verifying...' : 'OPEN SCANNER'}
+      </button>
+
+      {/* 👥 Найти гостя: поиск по имени, нику, коду и ручная отметка входа */}
+      <button
+        onClick={() => setShowGuests(true)}
+        className="w-full max-w-xs py-3.5 rounded-2xl border border-white/20 text-white font-bold text-sm active:scale-95 transition-all"
+      >
+        Найти гостя
       </button>
     </div>
   )
