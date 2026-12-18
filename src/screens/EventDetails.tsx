@@ -8,9 +8,11 @@ import { supabase } from '../lib/supabaseClient';
 interface EventDetailsProps {
   onNavigate: (s: Screen) => void;
   eventId?: string | null;
+  initialCode?: string | null;          // код из приглашения (startapp=code_<КОД>)
+  onInitialCodeUsed?: () => void;
 }
 
-export default function EventDetails({ onNavigate, eventId }: EventDetailsProps) {
+export default function EventDetails({ onNavigate, eventId, initialCode, onInitialCodeUsed }: EventDetailsProps) {
   const { t, i18n } = useTranslation();
   const { purchaseTicket, loading: purchaseLoading, error: purchaseError } = usePurchaseTicket();
   
@@ -28,6 +30,17 @@ export default function EventDetails({ onNavigate, eventId }: EventDetailsProps)
   // Режим «У меня есть код»: модалка только с вводом кода, билет выдаётся по коду без ticket_type_id (работает и при sold out)
   const [codeMode, setCodeMode] = useState(false);
   const [showTableModal, setShowTableModal] = useState(false); // окно стола: чат менеджера / код стола
+
+  // 🎟 Пришли по приглашению: как только событие загрузилось — открываем ввод кода с подставленным кодом
+  useEffect(() => {
+    if (!initialCode || !event) return;
+    setCodeMode(true);
+    setPromoCode(initialCode);
+    setPromoStatus('none');
+    setShowModal(true);
+    onInitialCodeUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCode, event]);
 
   useEffect(() => {
     async function fetchEvent() {
