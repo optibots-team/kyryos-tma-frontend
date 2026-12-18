@@ -333,8 +333,13 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
 
       if (isTest) {
         payload.test_only = true;
-        await apiRequest('create_broadcast', payload);
-        showSuccess(t('admin_panel_screen.test_broadcast_sent'));
+      const testRes = await apiRequest('create_broadcast', payload);
+        if (testRes?.delivered === false) {
+          // Telegram отклонил сообщение — чаще всего из-за неверной HTML-разметки
+          showError('Telegram не принял сообщение. Проверьте разметку: незакрытые теги <b>, <i>, <a> или символы < и > в тексте.');
+        } else {
+          showSuccess(t('admin_panel_screen.test_broadcast_sent'));
+        }
       } else {
         const data = await apiRequest('create_broadcast', payload);
         if (data.job_id) {
