@@ -8,6 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
 import AdminGuests from '../components/AdminGuests';
+import InviteCode from '../components/InviteCode';
 
 interface AdminPanelProps {
   onNavigate: (s: Screen) => void;
@@ -15,7 +16,9 @@ interface AdminPanelProps {
 }
 
 interface EventItem { id: string; title: string; event_date: string; is_upcoming?: boolean; }
-interface CodeItem { code: string; used_count: number; guest_name: string; guest_instagram: string; }
+interface CodeItem { code: string; used_count: number; guest_name: string; guest_instagram: string; link?: string | null; }
+interface InviteItem { code: string; link: string | null; }
+interface GuestTicketType { id: string; name: string; seats_left: number | null; }
 interface BroadcastJob { id: string; message_text: string; status: string; total_recipients: number; created_at: string; }
 interface UserItem { id: string; telegram_id: string; username: string; first_name: string; last_name: string; role: string; is_blacklisted: boolean; }
 
@@ -68,7 +71,10 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
 
   // === ТАБ: CODES ===
   const [generateCount, setGenerateCount] = useState<number>(10);
-  const [generatedCodes, setGeneratedCodes] = useState<string[]>([]);
+  const [generatedCodes, setGeneratedCodes] = useState<InviteItem[]>([]);
+  const [generatePrefix, setGeneratePrefix] = useState(''); // свой префикс кода — только для админа
+  const [guestTicketType, setGuestTicketType] = useState<GuestTicketType | null>(null); // гостевой список и остаток мест
+  const [codesWarning, setCodesWarning] = useState<string | null>(null); // нет гостевого списка → коды займут платные места
   const [myCodesList, setMyCodesList] = useState<CodeItem[]>([]);
   const [editingRow, setEditingRow] = useState<string | null>(null);
   const [tempGuestName, setTempGuestName] = useState('');
@@ -107,6 +113,36 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
   const isAdmin = role === 'admin';
   const isPromoter = role === 'promoter';
   const isHostess = role === 'hostess';
+
+  // 🎟 Тексты вкладки «Коды» (RU/UA/EN)
+  const cxLang = (i18n.language || 'ru').slice(0, 2);
+  const cxDict: Record<string, any> = {
+    ru: {
+      prefix: 'Префикс', count: 'Кол-во', prefixHint: '2–12 латинских букв или цифр, можно оставить пустым',
+      prefixError: 'Префикс: от 2 до 12 латинских букв или цифр',
+      seatsLeft: (n: number | null, name: string) => n === null ? `Гостевой список «${name}»` : `Гостевой список «${name}»: осталось ${n} мест`,
+      warning: 'Для события не настроен гостевой список — коды займут места в платном пуле',
+      newCodes: 'Новые коды', share: 'Поделиться', copy: 'Скопировать ссылку', copied: 'Скопировано', qr: 'Показать QR', hideQr: 'Скрыть QR',
+      invite: (title: string) => `Приглашение на ${title}`,
+    },
+    uk: {
+      prefix: 'Префікс', count: 'К-сть', prefixHint: '2–12 латинських літер або цифр, можна залишити порожнім',
+      prefixError: 'Префікс: від 2 до 12 латинських літер або цифр',
+      seatsLeft: (n: number | null, name: string) => n === null ? `Гостьовий список «${name}»` : `Гостьовий список «${name}»: залишилось ${n} місць`,
+      warning: 'Для заходу не налаштовано гостьовий список — коди займуть місця в платному пулі',
+      newCodes: 'Нові коди', share: 'Поділитися', copy: 'Скопіювати посилання', copied: 'Скопійовано', qr: 'Показати QR', hideQr: 'Сховати QR',
+      invite: (title: string) => `Запрошення на ${title}`,
+    },
+    en: {
+      prefix: 'Prefix', count: 'Count', prefixHint: '2–12 Latin letters or digits, optional',
+      prefixError: 'Prefix: 2 to 12 Latin letters or digits',
+      seatsLeft: (n: number | null, name: string) => n === null ? `Guest list “${name}”` : `Guest list “${name}”: ${n} seats left`,
+      warning: 'No guest list is set up for this event — codes will take seats from the paid pool',
+      newCodes: 'New codes', share: 'Share', copy: 'Copy link', copied: 'Copied', qr: 'Show QR', hideQr: 'Hide QR',
+      invite: (title: string) => `Invitation to ${title}`,
+    },
+  };
+  const cx = cxDict[cxLang === 'ua' ? 'uk' : cxLang] || cxDict.ru;
 
   const quickEmojis = ['🔥', '✨', '⚡', '🎉', '🎫', '🚀', '⚠️', '👀', '🥂', '🔊', '🔴', '✅'];
 
@@ -210,20 +246,35 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
     try {
       const data = await apiRequest('my_codes', { event_id: selectedActiveEventId });
       setMyCodesList(data.codes || []);
+      if (data.ticket_type !== undefined) setGuestTicketType(data.ticket_type);
+      if (data.warning !== undefined) setCodesWarning(data.warning || null);
     } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
   const handleGenerate = async () => {
     if (!selectedActiveEventId) return;
+    const count = Math.min(500, Math.max(1, Math.round(Number(generateCount) || 1)));
+    const prefix = generatePrefix.trim().toUpperCase();
+    if (isAdmin && prefix && !/^[A-Z0-9]{2,12}$/.test(prefix)) {
+      showError(cx.prefixError);
+      return;
+    }
     setLoading(true);
     setGeneratedCodes([]);
     try {
-      const data = await apiRequest('generate_codes', { event_id: selectedActiveEventId, count: generateCount });
-      if (data.codes) {
-        setGeneratedCodes(data.codes);
-        showSuccess(t('admin_panel_screen.generated_toast', { count: data.count }));
-        fetchCodesData();
-      }
+      const data = await apiRequest('generate_codes', {
+        event_id: selectedActiveEventId,
+        count,
+        ...(isAdmin && prefix ? { prefix } : {}),
+      });
+      const invites: InviteItem[] = Array.isArray(data.invites)
+        ? data.invites.map((i: any) => ({ code: i.code, link: i.link || null }))
+        : (data.codes || []).map((c: string) => ({ code: c, link: null }));
+      setGeneratedCodes(invites);
+      if (data.ticket_type !== undefined) setGuestTicketType(data.ticket_type);
+      setCodesWarning(data.warning || null);
+      showSuccess(t('admin_panel_screen.generated_toast', { count: data.count ?? invites.length }));
+      fetchCodesData();
     } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
@@ -409,12 +460,6 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
     livePollingRef.current = setInterval(tick, 7000);
   };
 
-  const handleShareCode = (code: string) => {
-    const activeEvent = activeEvents.find(e => e.id === selectedActiveEventId);
-    const text = `Привет, как дела?\n\nУже совсем скоро состоится наше следующее мероприятие, и мы будем очень рады тебя видеть!\n\nТвой промокод на бесплатный билет ${activeEvent?.title || 'Kyrios Event'}: ${code}\n\nВведи его в приложении: https://t.me/kyrios_events_bot`;
-    window.Telegram?.WebApp?.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent('https://t.me/kyrios_events_bot')}&text=${encodeURIComponent(text)}`);
-  };
-
   const openTgUser = (username: string) => {
     if (username) window.Telegram?.WebApp?.openTelegramLink(`https://t.me/${username.replace('@', '')}`);
   };
@@ -532,28 +577,76 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
         )}
 
         {/* TAB: CODES */}
-        {activeTab === 'codes' && (isAdmin || isPromoter) && (
+        {activeTab === 'codes' && (isAdmin || isPromoter) && (() => {
+          const codesEventTitle = activeEvents.find(e => e.id === selectedActiveEventId)?.title || 'Kyrios';
+          const inviteLabels = { share: cx.share, copy: cx.copy, copied: cx.copied, qr: cx.qr, hideQr: cx.hideQr, invite: cx.invite };
+          return (
           <div className="space-y-6">
             <section className="bg-surface rounded-[2rem] p-6 border border-outline-variant/40 shadow-sm space-y-4">
               <h3 className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant/70">{t('admin_panel_screen.active_pool_registry')}</h3>
-              <select value={selectedActiveEventId} onChange={(e) => setSelectedActiveEventId(e.target.value)} className="w-full bg-surface-container border border-outline-variant/40 rounded-2xl px-5 py-4 text-sm font-black text-on-surface focus:outline-none">
+              <select
+                value={selectedActiveEventId}
+                onChange={(e) => { setSelectedActiveEventId(e.target.value); setGeneratedCodes([]); setGuestTicketType(null); setCodesWarning(null); }}
+                className="w-full bg-surface-container border border-outline-variant/40 rounded-2xl px-5 py-4 text-sm font-black text-on-surface focus:outline-none"
+              >
                 {activeEvents.map(ev => (
                   <option key={ev.id} value={ev.id}>{ev.title}</option>
                 ))}
               </select>
-              
+
+              {/* ⚠️ Нет гостевого списка → коды займут места в платном пуле */}
+              {codesWarning && (
+                <div role="alert" className="flex gap-2.5 items-start rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-bold text-amber-700 dark:text-amber-300">
+                  <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                  <span>{cx.warning}</span>
+                </div>
+              )}
+
               <div className="flex gap-3 pt-2">
-                <input type="number" min="1" max="500" value={generateCount} onChange={(e) => setGenerateCount(Number(e.target.value))} className="w-1/3 bg-surface-container border border-outline-variant/40 rounded-2xl px-4 py-3.5 text-center font-black text-sm text-on-surface" />
-                <button onClick={handleGenerate} disabled={loading || !selectedActiveEventId} className="flex-1 bg-[#A50021] text-white rounded-2xl flex items-center justify-center gap-2 text-xs font-black uppercase tracking-widest active:scale-[0.98] transition-all disabled:opacity-50">
-                  <PlusCircle size={16} /> {t('admin_panel_screen.generate_array')}
-                </button>
+                <label className="w-24 shrink-0">
+                  <span className="block text-xs font-bold text-on-surface-variant mb-1.5 ml-1">{cx.count}</span>
+                  <input
+                    type="number" inputMode="numeric" min={1} max={500}
+                    value={generateCount}
+                    onChange={(e) => setGenerateCount(Number(e.target.value))}
+                    onBlur={() => setGenerateCount(c => Math.min(500, Math.max(1, Math.round(Number(c) || 1))))}
+                    className="w-full bg-surface-container border border-outline-variant/40 rounded-2xl px-3 py-3.5 text-center font-black text-base text-on-surface focus:outline-none focus:border-[#A50021]"
+                  />
+                </label>
+                {isAdmin && (
+                  <label className="flex-1 min-w-0">
+                    <span className="block text-xs font-bold text-on-surface-variant mb-1.5 ml-1">{cx.prefix}</span>
+                    <input
+                      type="text" inputMode="text" autoCapitalize="characters" maxLength={12}
+                      value={generatePrefix}
+                      onChange={(e) => setGeneratePrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                      placeholder="BAL"
+                      className="w-full bg-surface-container border border-outline-variant/40 rounded-2xl px-4 py-3.5 font-mono font-black text-base text-on-surface uppercase focus:outline-none focus:border-[#A50021]"
+                    />
+                  </label>
+                )}
               </div>
+              {isAdmin && <p className="text-xs text-on-surface-variant -mt-2 ml-1">{cx.prefixHint}</p>}
+
+              <button onClick={handleGenerate} disabled={loading || !selectedActiveEventId} className="w-full py-4 bg-[#A50021] text-white rounded-2xl flex items-center justify-center gap-2 text-xs font-black uppercase tracking-widest active:scale-[0.98] transition-all disabled:opacity-50">
+                <PlusCircle size={16} /> {t('admin_panel_screen.generate_array')}
+              </button>
+
+              {/* Остаток мест гостевого списка */}
+              {guestTicketType && (
+                <p className="text-sm font-bold text-on-surface-variant text-center">
+                  {cx.seatsLeft(guestTicketType.seats_left, guestTicketType.name)}
+                </p>
+              )}
 
               {generatedCodes.length > 0 && (
-                <div className="pt-3 border-t border-outline-variant/40 flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                  {generatedCodes.map((c, i) => (
-                    <span key={i} className="text-[9px] font-mono font-black px-2 py-0.5 bg-zinc-900 text-white rounded">{c}</span>
-                  ))}
+                <div className="pt-4 border-t border-outline-variant/40 space-y-3">
+                  <p className="text-sm font-bold text-on-surface">{cx.newCodes}: {generatedCodes.length}</p>
+                  <div className="space-y-3 max-h-[28rem] overflow-y-auto -mx-1 px-1">
+                    {generatedCodes.map(inv => (
+                      <InviteCode key={inv.code} code={inv.code} link={inv.link} eventTitle={codesEventTitle} labels={inviteLabels} />
+                    ))}
+                  </div>
                 </div>
               )}
             </section>
@@ -563,60 +656,43 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                 <h3 className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant/70">{t('admin_panel_screen.my_pool_allocations')}</h3>
                 <span className="text-[10px] font-black bg-surface-container text-on-surface-variant px-2.5 py-1 rounded-full">{t('admin_panel_screen.size_label', { count: myCodesList.length })}</span>
               </div>
-              <div className="overflow-x-auto -mx-6 px-6 no-scrollbar">
-                <table className="w-full text-left border-collapse min-w-[500px]">
-                  <thead>
-                    <tr className="border-b border-outline-variant/30 text-[10px] font-bold text-on-surface-variant/70 uppercase tracking-wider">
-                      <th className="pb-3 font-medium">{t('admin_panel_screen.col_code')}</th>
-                      <th className="pb-3 font-medium">{t('admin_panel_screen.col_status')}</th>
-                      <th className="pb-3 font-medium">{t('admin_panel_screen.col_guest_identity')}</th>
-                      <th className="pb-3 font-medium">{t('admin_panel_screen.col_instagram')}</th>
-                      <th className="pb-3 text-right font-medium">{t('admin_panel_screen.col_action')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant/20 text-xs font-bold">
-                    {myCodesList.map((row) => {
-                      const isEditing = editingRow === row.code;
-                      return (
-                        <tr key={row.code} className="hover:bg-surface-container/40">
-                          <td className="py-3.5 font-mono font-black text-sm text-on-surface">{row.code}</td>
-                          <td className="py-3.5">
-                            {row.used_count > 0 ? (
-                              <span className="text-[9px] bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-500/30 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_used')}</span>
-                            ) : (
-                              <span className="text-[9px] bg-surface-container text-on-surface-variant/60 px-2 py-0.5 rounded-md uppercase">{t('admin_panel_screen.status_idle')}</span>
-                            )}
-                          </td>
-                          <td className="py-3.5">
-                            {isEditing ? (
-                              <input type="text" value={tempGuestName} onChange={(e) => setTempGuestName(e.target.value)} className="bg-surface-container border border-outline-variant/40 rounded-lg px-2 py-1 text-xs w-28 text-on-surface" />
-                            ) : (
-                              <span onClick={() => { setEditingRow(row.code); setTempGuestName(row.guest_name || ''); setTempGuestInstagram(row.guest_instagram || ''); }} className="border-b border-dashed border-outline-variant/60 cursor-pointer block text-on-surface-variant">{row.guest_name || '—'}</span>
-                            )}
-                          </td>
-                          <td className="py-3.5">
-                            {isEditing ? (
-                              <input type="text" value={tempGuestInstagram} onChange={(e) => setTempGuestInstagram(e.target.value)} className="bg-surface-container border border-outline-variant/40 rounded-lg px-2 py-1 text-xs w-24 text-on-surface" />
-                            ) : (
-                              <span onClick={() => { setEditingRow(row.code); setTempGuestName(row.guest_name || ''); setTempGuestInstagram(row.guest_instagram || ''); }} className="border-b border-dashed border-outline-variant/60 cursor-pointer block text-on-surface-variant/70">{row.guest_instagram ? `@${row.guest_instagram}` : '—'}</span>
-                            )}
-                          </td>
-                          <td className="py-3.5 text-right">
-                            {isEditing ? (
-                              <button onClick={() => handleSaveGuest(row.code)} className="p-2 bg-primary text-on-primary rounded-lg"><Save size={12} /></button>
-                            ) : (
-                              <button onClick={() => handleShareCode(row.code)} className="p-2 bg-surface-container text-on-surface-variant rounded-lg"><Share2 size={12} /></button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="space-y-3">
+                {myCodesList.map((row) => {
+                  const isEditing = editingRow === row.code;
+                  const startEdit = () => { setEditingRow(row.code); setTempGuestName(row.guest_name || ''); setTempGuestInstagram(row.guest_instagram || ''); };
+                  return (
+                    <InviteCode
+                      key={row.code}
+                      code={row.code}
+                      link={row.link}
+                      eventTitle={codesEventTitle}
+                      labels={inviteLabels}
+                      badge={row.used_count > 0 ? (
+                        <span className="shrink-0 text-[10px] bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-500/30 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_used')}</span>
+                      ) : (
+                        <span className="shrink-0 text-[10px] bg-surface-container text-on-surface-variant/60 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_idle')}</span>
+                      )}
+                    >
+                      {isEditing ? (
+                        <div className="flex gap-2">
+                          <input type="text" value={tempGuestName} onChange={(e) => setTempGuestName(e.target.value)} placeholder={t('admin_panel_screen.col_guest_identity')} className="flex-1 min-w-0 bg-surface border border-outline-variant/40 rounded-xl px-3 py-2 text-base text-on-surface" />
+                          <input type="text" value={tempGuestInstagram} onChange={(e) => setTempGuestInstagram(e.target.value)} placeholder="Instagram" className="flex-1 min-w-0 bg-surface border border-outline-variant/40 rounded-xl px-3 py-2 text-base text-on-surface" />
+                          <button onClick={() => handleSaveGuest(row.code)} aria-label="Save" className="w-11 shrink-0 flex items-center justify-center bg-primary text-on-primary rounded-xl"><Save size={14} /></button>
+                        </div>
+                      ) : (
+                        <button onClick={startEdit} className="w-full text-left text-sm text-on-surface-variant flex gap-3">
+                          <span className="border-b border-dashed border-outline-variant/60">{row.guest_name || t('admin_panel_screen.col_guest_identity')}</span>
+                          <span className="border-b border-dashed border-outline-variant/60 opacity-70">{row.guest_instagram ? `@${row.guest_instagram}` : 'Instagram'}</span>
+                        </button>
+                      )}
+                    </InviteCode>
+                  );
+                })}
               </div>
             </section>
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB: STATS */}
         {activeTab === 'stats' && (isAdmin || isPromoter) && (
