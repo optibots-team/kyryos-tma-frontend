@@ -12,6 +12,7 @@ import TopCurtain from './components/TopCurtain'; // 🌟 Импортируем
 import TicketTransferAccept from './components/TicketTransferAccept';
 import Registration from './screens/Registration';
 import { getStatus } from './lib/registration';
+import { supabase } from './lib/supabaseClient';
 
 export type Screen = 'events' | 'event-details' | 'about' | 'tickets' | 'profile' | 'admin' | 'admin-panel' | 'gallery';
 
@@ -27,6 +28,8 @@ export default function App() {
   const [profileStatus, setProfileStatus] = useState<any>(null);
   // 💳 Возврат после оплаты Stripe: startapp=paid_<order_id> → «Билет оформляется…» на вкладке билетов
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
+  // 🎟 Код из приглашения (startapp=code_<КОД>) — подставляется в окно ввода кода на странице события
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
 
   // Статус регистрации проверяем при каждом старте. Если сервер не ответил — не блокируем вход
   useEffect(() => {
@@ -85,6 +88,24 @@ export default function App() {
       // Моментально перенаправляем на детальный экран ивента
       setSelectedEventId(eventId);
       setCurrentScreen('event-details');
+    }
+
+    // 🎟 Приглашение по коду: startapp=code_<КОД> → проверяем код → открываем событие с подставленным кодом
+    if (startParam && startParam.startsWith('code_')) {
+      const code = startParam.slice(5).trim().toUpperCase();
+      supabase.rpc('validate_promo', { p_code: code }).then(({ data, error }) => {
+        if (!error && data?.valid && data?.event_id) {
+          setInviteCode(code);
+          setSelectedEventId(data.event_id);
+          setCurrentScreen('event-details');
+        } else {
+          const msg = data?.error || error?.message || '';
+          const lang = (window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code || 'ru').slice(0, 2);
+          const title = lang === 'uk' ? 'Код запрошення недійсний' : lang === 'en' ? 'This invitation code is not valid' : 'Код приглашения недействителен';
+          const text = msg ? `${title}: ${msg}` : title;
+          if (tg.showAlert) tg.showAlert(text); else window.alert(text);
+        }
+      });
     }
 
     // Возврат после оплаты: startapp=paid_<order_id>
@@ -169,6 +190,8 @@ export default function App() {
         <EventDetails 
           onNavigate={setCurrentScreen} 
           eventId={selectedEventId} 
+          initialCode={inviteCode}
+          onInitialCodeUsed={() => setInviteCode(null)}
         />
       )}
       
