@@ -222,12 +222,12 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   // полная в начале пула, тает до нуля по мере продаж, потом следующий пул начинается снова с полной.
   const activeScalePool = scalePools.find((pl: any) => !pl.is_sold_out && (pl.available || 0) > 0);
   const mainBar = isGuestlist
-    ? { capacity: maxCapacity, available: placesLeft }
+    ? { capacity: maxCapacity, available: placesLeft, name: '' }
     : activeScalePool
-      ? { capacity: activeScalePool.capacity || 0, available: activeScalePool.available || 0 }
+      ? { capacity: activeScalePool.capacity || 0, available: activeScalePool.available || 0, name: activeScalePool.name }
       : hasScale
-        ? { capacity: 1, available: 0 } // все пулы проданы
-        : { capacity: event.capacity || maxCapacity, available: event.available ?? placesLeft };
+        ? { capacity: 1, available: 0, name: '' } // все пулы проданы
+        : { capacity: event.capacity || maxCapacity, available: event.available ?? placesLeft, name: event.ticket_type_name || '' };
   
   const currentBatchName = event.ticket_type_name || 'Standard Ticket';
   const batchAvailable = event.available || 0;
@@ -393,7 +393,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
               </div>
 
               {/* Шкала остатка текущего пула (для событий с категориями — своя шкала в блоке каждой категории) */}
-              {!(hasCategories && !isGuestlist) && <PoolBar capacity={mainBar.capacity} available={mainBar.available} />}
+              {!(hasCategories && !isGuestlist) && <PoolBar capacity={mainBar.capacity} available={mainBar.available} name={mainBar.name} />}
 
               {/* 🎫 Категории FAN / BACKSTAGE: отдельный блок на каждую, со всеми партиями */}
               {!isGuestlist && hasCategories && (
@@ -419,7 +419,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                           )}
                         </div>
                         <div className="mb-3">
-                          <PoolBar capacity={barCap || 1} available={barAvail} />
+                          <PoolBar capacity={barCap || 1} available={barAvail} name={cat.current?.name} />
                         </div>
                         <div className="space-y-0">
                           {batches.map((b: any) => {
@@ -784,16 +784,35 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   );
 }
 
-// 🔴 Сплошная шкала остатка текущего пула: заполненная часть = available / capacity, без цифр.
+// 🔴 Сплошная шкала остатка текущего пула: заполненная часть = available / capacity,
+// по центру — название пула и сколько процентов осталось («Pool 1 · 80% tickets left»). По заливке плавно переливается светлый блик.
 // Тает слева направо (заливка прижата к правому краю).
-function PoolBar({ capacity, available }: { capacity: number; available: number }) {
+function PoolBar({ capacity, available, name }: { capacity: number; available: number; name?: string | null }) {
   const pct = capacity > 0 ? Math.max(0, Math.min(100, (available / capacity) * 100)) : 0;
+  // Например: «Pool 1 · 80% tickets left»
+  const label = `${name ? `${name} · ` : ''}${Math.round(pct)}% tickets left`;
   return (
-    <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-200/60 dark:bg-zinc-700/50" aria-hidden="true">
+    <div className="relative w-full h-5 rounded-full overflow-hidden bg-zinc-200/70 dark:bg-zinc-700/50">
+      <style>{`
+        @keyframes kyrPoolShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        .kyr-pool-fill {
+          background-color: #A50021;
+          background-image: linear-gradient(110deg, #A50021 0%, #A50021 35%, #E0284A 50%, #A50021 65%, #A50021 100%);
+          background-size: 200% 100%;
+          animation: kyrPoolShimmer 3.5s linear infinite;
+        }
+        @media (prefers-reduced-motion: reduce) { .kyr-pool-fill { animation: none; } }
+      `}</style>
       <div
-        className="h-full rounded-full bg-[#A50021] transition-all duration-1000 ease-out ml-auto"
+        className="kyr-pool-fill h-full rounded-full transition-[width] duration-1000 ease-out ml-auto"
         style={{ width: `${pct}%` }}
       ></div>
+      <span
+        className="absolute inset-0 flex items-center justify-center text-[11px] font-black text-white tabular-nums"
+        style={{ textShadow: '0 0 3px rgba(0,0,0,0.55), 0 1px 2px rgba(0,0,0,0.4)' }}
+      >
+        {label}
+      </span>
     </div>
   );
 }
