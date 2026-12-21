@@ -206,7 +206,8 @@ export default function Tickets({
     // is_expired приходит из tickets_full: мероприятие прошло, а человек не пришёл
     const isExpired = !isUsed && ticket.is_expired === true;
     const isActive = !isUsed && !isExpired;
-    const accessCategory = getAccessCategory(ticket.access_category);
+      // Цвет категории — только у действующих билетов; прошедшие и использованные остаются без цвета
+    const accessCategory = isActive ? getAccessCategory(ticket.access_category) : null;
 
     return (
       <div 
