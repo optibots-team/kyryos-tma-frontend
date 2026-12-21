@@ -218,9 +218,16 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   const scaleAvailable = scalePools.reduce((sum: number, pl: any) => sum + (pl.available || 0), 0);
   const maxCapacity = event.total_capacity ?? (hasScale ? scaleCapacity : (event.capacity || 400));
   const placesLeft = event.total_available ?? (hasScale ? scaleAvailable : (event.available ?? maxCapacity));
-  // Если шкалы нет (например, гостевой список) — рисуем один сегмент по общим цифрам
-  const barPools: any[] = hasScale ? scalePools : [{ name: '', capacity: maxCapacity, available: placesLeft }];
-  const POOL_COLORS = ['#A50021']; // шкала в фирменном красном, все пулы одного цвета
+  // 🔴 Шкала — одна сплошная полоса фирменного красного по ТЕКУЩЕМУ пулу:
+  // полная в начале пула, тает до нуля по мере продаж, потом следующий пул начинается снова с полной.
+  const activeScalePool = scalePools.find((pl: any) => !pl.is_sold_out && (pl.available || 0) > 0);
+  const mainBar = isGuestlist
+    ? { capacity: maxCapacity, available: placesLeft }
+    : activeScalePool
+      ? { capacity: activeScalePool.capacity || 0, available: activeScalePool.available || 0 }
+      : hasScale
+        ? { capacity: 1, available: 0 } // все пулы проданы
+        : { capacity: event.capacity || maxCapacity, available: event.available ?? placesLeft };
   
   const currentBatchName = event.ticket_type_name || 'Standard Ticket';
   const batchAvailable = event.available || 0;
@@ -385,27 +392,8 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                 </div>
               </div>
 
-              {/* Шкала остатка: сегмент = пул, ширина ∝ capacity, у каждого свой цвет.
-                  Заполненная часть = available / capacity и тает по мере продаж. Цифр нет, границы пулов — зазоры между сегментами. */}
-              <div className="w-full flex gap-[3px]" aria-hidden="true">
-                {barPools.map((pool: any, i: number) => {
-                  const cap = pool.capacity || 0;
-                  const pct = cap > 0 ? Math.max(0, Math.min(100, ((pool.available || 0) / cap) * 100)) : 0;
-                  return (
-                    <div
-                      key={pool.name || i}
-                      className="h-2.5 rounded-full overflow-hidden bg-zinc-200/60 dark:bg-zinc-700/50"
-                      style={{ flex: `${cap || 1} 1 0%`, minWidth: 6 }}
-                      title={pool.name || undefined}
-                    >
-                      <div
-                        className="h-full rounded-full transition-all duration-1000 ease-out ml-auto"
-                        style={{ width: `${pct}%`, backgroundColor: POOL_COLORS[i % POOL_COLORS.length] }}
-                      ></div>
-                    </div>
-                  );
-                })}
-              </div>
+              {/* Шкала остатка текущего пула (для событий с категориями — своя шкала в блоке каждой категории) */}
+              {!(hasCategories && !isGuestlist) && <PoolBar capacity={mainBar.capacity} available={mainBar.available} />}
 
               {/* 🎫 Категории FAN / BACKSTAGE: отдельный блок на каждую, со всеми партиями */}
               {!isGuestlist && hasCategories && (
@@ -413,6 +401,10 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                   {categories.map((cat: any) => {
                     const st = CAT_STYLE[cat.access_category] || CAT_STYLE.FAN;
                     const batches = [...(cat.batches || [])].sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+                    // Шкала категории: текущая партия (current) — полная в начале, тает до нуля, потом следующая партия
+                    const curBatch = cat.current ? batches.find((b: any) => b.id === cat.current.id) : null;
+                    const barCap = curBatch?.capacity || 0;
+                    const barAvail = cat.current ? (cat.current.available ?? curBatch?.available ?? 0) : 0;
                     return (
                       <div key={cat.access_category} className={`bg-surface/80 backdrop-blur p-4 rounded-2xl border-2 ${st.border}`}>
                         <div className="flex items-center justify-between mb-3">
@@ -425,6 +417,9 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                               {CLx.catSoldOut}
                             </span>
                           )}
+                        </div>
+                        <div className="mb-3">
+                          <PoolBar capacity={barCap || 1} available={barAvail} />
                         </div>
                         <div className="space-y-0">
                           {batches.map((b: any) => {
@@ -785,6 +780,20 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// 🔴 Сплошная шкала остатка текущего пула: заполненная часть = available / capacity, без цифр.
+// Тает слева направо (заливка прижата к правому краю).
+function PoolBar({ capacity, available }: { capacity: number; available: number }) {
+  const pct = capacity > 0 ? Math.max(0, Math.min(100, (available / capacity) * 100)) : 0;
+  return (
+    <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-200/60 dark:bg-zinc-700/50" aria-hidden="true">
+      <div
+        className="h-full rounded-full bg-[#A50021] transition-all duration-1000 ease-out ml-auto"
+        style={{ width: `${pct}%` }}
+      ></div>
     </div>
   );
 }
