@@ -8,15 +8,15 @@ import { fetchMyTickets } from '../lib/myTickets';
 import { TRANSFER_ENABLED, createTransfer, cancelTransfer, openShare, transferTexts, notify } from '../lib/ticketTransfer';
 
 // 🎫 Категория доступа на билете (приходит из tickets_full.access_category).
-// BAL DE ROÁR: FAN — белый, YBC — красный, TABLE — зелёный со свечением.
+// FAN — красный, BACKSTAGE — зелёный, TABLE — оранжевый (как браслеты NYE 31.12). YBC — красный.
 // bar/ring — для карточки (тёмный блок), expandedBar/expandedRing — для белого полноэкранного QR.
-type AccessCategory = 'FAN' | 'YBC' | 'TABLE';
+type AccessCategory = 'FAN' | 'BACKSTAGE' | 'YBC' | 'TABLE';
 const ACCESS_STYLES: Record<AccessCategory, { bar: string; ring: string; expandedBar: string; expandedRing: string }> = {
   FAN: {
-    bar: 'bg-white text-black border-b-2 border-zinc-300',
-    ring: 'ring-white',
-    expandedBar: 'bg-white text-black border-b-4 border-black',
-    expandedRing: 'ring-black',
+    bar: 'bg-[#E11D2E] text-white',
+    ring: 'ring-[#E11D2E]',
+    expandedBar: 'bg-[#E11D2E] text-white',
+    expandedRing: 'ring-[#E11D2E]',
   },
   YBC: {
     bar: 'bg-[#E11D2E] text-white',
@@ -24,18 +24,23 @@ const ACCESS_STYLES: Record<AccessCategory, { bar: string; ring: string; expande
     expandedBar: 'bg-[#E11D2E] text-white',
     expandedRing: 'ring-[#E11D2E]',
   },
+  BACKSTAGE: {
+    bar: 'bg-[#4CB82B] text-white',
+    ring: 'ring-[#4CB82B]',
+    expandedBar: 'bg-[#4CB82B] text-white',
+    expandedRing: 'ring-[#4CB82B]',
+  },
   TABLE: {
-    bar: 'bg-[#22E26B] text-black shadow-[0_0_28px_rgba(34,226,107,0.75)]',
-    ring: 'ring-[#22E26B] shadow-[0_0_30px_rgba(34,226,107,0.7)]',
-    expandedBar: 'bg-[#22E26B] text-black shadow-[0_0_36px_rgba(34,226,107,0.8)]',
-    expandedRing: 'ring-[#22E26B] shadow-[0_0_40px_rgba(34,226,107,0.7)]',
+    bar: 'bg-[#F97316] text-white',
+    ring: 'ring-[#F97316]',
+    expandedBar: 'bg-[#F97316] text-white',
+    expandedRing: 'ring-[#F97316]',
   },
 };
 const getAccessCategory = (v: unknown): AccessCategory | null => {
-  return null; 
   const s = typeof v === 'string' ? v.trim().toUpperCase() : '';
   if (s === 'TABLES') return 'TABLE'; // на всякий случай, если бэкенд пришлёт во множественном числе
-  return s === 'FAN' || s === 'YBC' || s === 'TABLE' ? s : null;
+  return s === 'FAN' || s === 'BACKSTAGE' || s === 'YBC' || s === 'TABLE' ? s : null;
 };
 
 // UUID билета: в tickets_full поле называется ticket_id (запасные варианты — id / ticketId)
@@ -206,7 +211,7 @@ export default function Tickets({
     return (
       <div 
         key={tid(ticket)}
-        className={`bg-surface rounded-[2rem] overflow-hidden shadow-xl shadow-zinc-200/50 dark:shadow-black/50 animate-fade-up ${accessCategory === 'TABLE' ? 'border-2 border-[#22E26B] shadow-[0_0_28px_rgba(34,226,107,0.45)]' : 'border border-outline-variant/40'} ${isExpired ? 'opacity-75' : ''}`}
+        className={`bg-surface rounded-[2rem] overflow-hidden shadow-xl shadow-zinc-200/50 dark:shadow-black/50 animate-fade-up ${accessCategory === 'TABLE' ? 'border-2 border-[#F97316]' : 'border border-outline-variant/40'} ${isExpired ? 'opacity-75' : ''}`}
         style={{ animationDelay: `${index * 100}ms` }}
       >
         {/* 🎫 Заметная цветная полоса с категорией доступа (FAN / YBC / TABLE) */}
