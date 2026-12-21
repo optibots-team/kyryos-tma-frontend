@@ -220,7 +220,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   const placesLeft = event.total_available ?? (hasScale ? scaleAvailable : (event.available ?? maxCapacity));
   // Если шкалы нет (например, гостевой список) — рисуем один сегмент по общим цифрам
   const barPools: any[] = hasScale ? scalePools : [{ name: '', capacity: maxCapacity, available: placesLeft }];
-  const POOL_COLORS = ['#22c55e', '#06b6d4', '#8b5cf6', '#f59e0b', '#f97316', '#A50021'];
+  const POOL_COLORS = ['#A50021']; // шкала в фирменном красном, все пулы одного цвета
   
   const currentBatchName = event.ticket_type_name || 'Standard Ticket';
   const batchAvailable = event.available || 0;
