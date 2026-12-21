@@ -30,6 +30,8 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   // Режим «У меня есть код»: модалка только с вводом кода, билет выдаётся по коду без ticket_type_id (работает и при sold out)
   const [codeMode, setCodeMode] = useState(false);
   const [showTableModal, setShowTableModal] = useState(false); // окно стола: чат менеджера / код стола
+  // 🎫 Категории (FAN / BACKSTAGE): какая категория выбрана для покупки
+  const [selectedCat, setSelectedCat] = useState<any>(null);
 
   // 🎟 Пришли по приглашению: как только событие загрузилось — открываем ввод кода с подставленным кодом
   useEffect(() => {
@@ -128,7 +130,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
       window.Telegram.WebApp.BackButton.hide();
     }
     // В режиме «У меня есть код» ticket_type_id не передаём — бэкенд определяет тип билета по коду
-    const data = await purchaseTicket(codeMode ? null : event.ticket_type_id, 1, validCode, { eventId: event.id });
+    const data = await purchaseTicket(codeMode ? null : (selectedCat?.current?.id ?? event.ticket_type_id), 1, validCode, { eventId: event.id });
     if (data) {
       setShowModal(false);
       if (data.checkout_url && !data.is_free) {
@@ -190,7 +192,8 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
     if (window.Telegram?.WebApp?.BackButton) {
       window.Telegram.WebApp.BackButton.hide();
     }
-    const data = await purchaseTicket(event.ticket_type_id, quantity, codeToSend, { paymentMethod: method });
+    // Для события с категориями — ticket_type_id = current.id выбранной категории
+    const data = await purchaseTicket(activeTypeId, quantity, codeToSend, { paymentMethod: method });
     if (data) {
       setShowModal(false);
       if (data.is_free) {
@@ -224,7 +227,50 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   
   // Цену показываем как есть: current_price активного пула (без запасных значений)
   const hasPrice = event.current_price !== null && event.current_price !== undefined;
-  const basePrice = hasPrice ? event.current_price : 0;
+
+  // 🎫 Категории доступа (FAN / BACKSTAGE). Если их больше одной — старые batches / ticket_type_id /
+  // current_price смешивают обе категории, поэтому для такого события берём только categories.
+  const CAT_ORDER = ['FAN', 'BACKSTAGE'];
+  const categories: any[] = Array.isArray(event.categories) && event.categories.length > 1
+    ? [...event.categories].sort((a: any, b: any) => {
+        const ia = CAT_ORDER.indexOf(a.access_category), ib = CAT_ORDER.indexOf(b.access_category);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      })
+    : [];
+  const hasCategories = categories.length > 0;
+  const catCurrentPrices = categories.map((c: any) => c.current?.price).filter((v: any) => v !== null && v !== undefined);
+  const catMinPrice = catCurrentPrices.length ? Math.min(...catCurrentPrices) : null;
+  const allCatsSoldOut = hasCategories && categories.every((c: any) => !c.current);
+
+  // Что покупаем в окне: выбранная категория или (для обычных событий) текущий пул
+  const activeTypeId = selectedCat?.current?.id ?? event.ticket_type_id;
+  const activeName = selectedCat?.current ? `${selectedCat.access_category} · ${selectedCat.current.name}` : currentBatchName;
+  const activeAvailable = selectedCat?.current ? (selectedCat.current.available ?? 10) : batchAvailable;
+  const basePrice = selectedCat?.current ? (selectedCat.current.price ?? 0) : (hasPrice ? event.current_price : 0);
+
+  const openCategory = (cat: any) => {
+    if (!cat?.current) return;
+    setSelectedCat(cat);
+    setCodeMode(false);
+    setQuantity(1);
+    setPromoCode('');
+    setPromoStatus('none');
+    setPromoDiscount({ percent: 0, amount: 0 });
+    setPromoAccess(null);
+    setShowModal(true);
+  };
+
+  // Тексты блока категорий
+  const CL = ({
+    ru: { soldOut: 'ПРОДАНО', onSale: 'В ПРОДАЖЕ', soon: 'Скоро', buy: 'Купить', catSoldOut: 'SOLD OUT', choose: 'Выбрать билет', from: 'Вход от', perTicket: 'за билет', feeAtCheckout: 'Сервисный сбор и итоговая сумма — на странице оплаты' },
+    ua: { soldOut: 'ПРОДАНО', onSale: 'У ПРОДАЖУ', soon: 'Скоро', buy: 'Купити', catSoldOut: 'SOLD OUT', choose: 'Обрати квиток', from: 'Вхід від', perTicket: 'за квиток', feeAtCheckout: 'Сервісний збір і підсумкова сума — на сторінці оплати' },
+    en: { soldOut: 'SOLD', onSale: 'ON SALE', soon: 'Soon', buy: 'Buy', catSoldOut: 'SOLD OUT', choose: 'Choose ticket', from: 'Entry from', perTicket: 'per ticket', feeAtCheckout: 'Service fee and the final total are shown at checkout' },
+  } as any)[lang === 'uk' ? 'ua' : lang] || null;
+  const CLx = CL || { soldOut: 'ПРОДАНО', onSale: 'В ПРОДАЖЕ', soon: 'Скоро', buy: 'Купить', catSoldOut: 'SOLD OUT', choose: 'Выбрать билет', from: 'Вход от', perTicket: 'за билет', feeAtCheckout: 'Сервисный сбор и итоговая сумма — на странице оплаты' };
+  const CAT_STYLE: Record<string, { dot: string; border: string }> = {
+    FAN: { dot: 'bg-white border border-zinc-400', border: 'border-outline-variant/50' },
+    BACKSTAGE: { dot: 'bg-[#4CB82B]', border: 'border-[#4CB82B]/50' },
+  };
 
   let finalTotal = basePrice * quantity;
   if (promoDiscount.percent > 0) {
@@ -330,7 +376,8 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
             <div className="relative z-10 flex flex-col gap-4">
               <div className="flex justify-between items-center">
                 
-                <div className="text-right flex items-center">
+                {/* Для события с категориями «активная волна» общая не имеет смысла — у каждой категории своя */}
+                <div className={`text-right flex items-center ${hasCategories && !isGuestlist ? 'hidden' : ''}`}>
                   <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-500/10 px-3 py-1 rounded-full border border-purple-100 dark:border-purple-500/30">
                     <Zap size={10} className="fill-purple-600 dark:fill-purple-400" />
                     {isGuestlist ? t('event_details_screen.guestlist_mode') : t('event_details_screen.batch_active', { batch: currentBatchName })}
@@ -360,7 +407,65 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                 })}
               </div>
 
-              {!isGuestlist && event.batches && event.batches.length > 0 && (
+              {/* 🎫 Категории FAN / BACKSTAGE: отдельный блок на каждую, со всеми партиями */}
+              {!isGuestlist && hasCategories && (
+                <div id="ticket-categories" className="mt-2 space-y-3 scroll-mt-24">
+                  {categories.map((cat: any) => {
+                    const st = CAT_STYLE[cat.access_category] || CAT_STYLE.FAN;
+                    const batches = [...(cat.batches || [])].sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+                    return (
+                      <div key={cat.access_category} className={`bg-surface/80 backdrop-blur p-4 rounded-2xl border-2 ${st.border}`}>
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="flex items-center gap-2 font-headline font-black text-base text-on-surface tracking-wide">
+                            <span className={`w-3 h-3 rounded-full ${st.dot}`}></span>
+                            {cat.access_category}
+                          </span>
+                          {!cat.current && (
+                            <span className="text-red-500 dark:text-red-400 text-[11px] font-black tracking-wider bg-red-50 dark:bg-red-500/10 px-2 py-0.5 rounded-md border border-red-100 dark:border-red-500/30">
+                              {CLx.catSoldOut}
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-0">
+                          {batches.map((b: any) => {
+                            const isCurrent = !!cat.current && b.id === cat.current.id;
+                            return (
+                              <div key={b.id} className="flex items-center justify-between gap-3 py-2 border-b border-outline-variant/30 last:border-0">
+                                <div className="min-w-0">
+                                  <p className={`text-sm font-bold truncate ${b.is_sold_out ? 'text-on-surface-variant/50' : 'text-on-surface'}`}>{b.name}</p>
+                                  <p className={`text-xs ${b.is_sold_out ? 'text-on-surface-variant/50 line-through' : isCurrent ? 'text-on-surface font-bold' : 'text-on-surface-variant'}`}>
+                                    {b.price} PLN
+                                  </p>
+                                </div>
+                                {b.is_sold_out ? (
+                                  <span className="shrink-0 text-[10px] font-black tracking-wider text-on-surface-variant/60">{CLx.soldOut}</span>
+                                ) : isCurrent ? (
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="text-[10px] font-black tracking-wider text-emerald-600 dark:text-emerald-400">{CLx.onSale}</span>
+                                    {!event.sales_paused && (
+                                      <button
+                                        onClick={() => openCategory(cat)}
+                                        className="px-4 py-2 bg-[#A50021] text-white text-xs font-black rounded-xl active:scale-95 transition-all"
+                                      >
+                                        {CLx.buy}
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="shrink-0 text-xs font-bold text-on-surface-variant/70">{CLx.soon}</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <p className="text-[11px] text-on-surface-variant/70 px-1">{t('event_details_screen.service_fee_note')}</p>
+                </div>
+              )}
+
+              {!isGuestlist && !hasCategories && event.batches && event.batches.length > 0 && (
                 <div className="mt-2 space-y-2 bg-surface/80 backdrop-blur p-4 rounded-2xl border border-[#A50021]/10">
                   <span className="text-[10px] font-label uppercase tracking-wider text-on-surface-variant/70 font-bold block mb-2">{t('event_details_screen.ticket_batches')}</span>
                   {event.batches.map((batch: any) => (
@@ -456,15 +561,28 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                     {isGuestlist ? t('event_details_screen.access') : t('event_details_screen.entry_from')}
                   </span>
                   <span className="font-headline font-extrabold text-lg text-white">
-                    {isGuestlist ? t('event_details_screen.free_promo') : (hasPrice ? `${event.current_price} PLN` : '—')}
+                    {isGuestlist ? t('event_details_screen.free_promo')
+                      : hasCategories ? (catMinPrice !== null ? `${catMinPrice} PLN` : '—')
+                      : (hasPrice ? `${event.current_price} PLN` : '—')}
                   </span>
-                  {!isGuestlist && hasPrice && (
+                  {!isGuestlist && (hasCategories ? catMinPrice !== null : hasPrice) && (
                     <span className="text-[9px] text-zinc-500 font-semibold mt-0.5">{t('event_details_screen.service_fee_note')}</span>
                   )}
                 </div>
+                {hasCategories && !isGuestlist ? (
+                  // С категориями: кнопка прокручивает к блокам FAN / BACKSTAGE, покупка — там
+                  <button
+                    onClick={() => document.getElementById('ticket-categories')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    disabled={allCatsSoldOut}
+                    className="px-8 py-4 bg-[#A50021] text-white font-headline font-black text-sm rounded-[1.5rem] shadow-[0_4px_16px_rgba(165,0,33,0.3)] active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    {allCatsSoldOut ? t('event_details_screen.sold_out_btn') : CLx.choose}
+                  </button>
+                ) : (
                 <button 
                   onClick={() => {
                     if (batchAvailable > 0 || isGuestlist) {
+                      setSelectedCat(null);
                       setCodeMode(false);
                       setShowModal(true);
                     }
@@ -474,13 +592,15 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                 >
                   {batchAvailable === 0 && !isGuestlist ? t('event_details_screen.sold_out_btn') : mainButtonText}
                 </button>
+                )}
               </div>
             )}
             
             {/* 🔑 «У меня есть код» — только когда все пулы распроданы (при наличии мест код вводится в окне покупки билета) */}
-            {!isGuestlist && !event.sales_paused && batchAvailable === 0 && (
+            {!isGuestlist && !event.sales_paused && (hasCategories || batchAvailable === 0) && (
               <button
                 onClick={() => {
+                  setSelectedCat(null);
                   setCodeMode(true);
                   setPromoCode('');
                   setPromoStatus('none');
@@ -519,7 +639,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                   {codeMode ? t('event_details_screen.have_code') : isGuestlist ? t('event_details_screen.guestlist_invitation') : t('event_details_screen.select_tickets')}
                 </h3>
                 <span className="text-xs font-bold text-purple-600 dark:text-purple-400 uppercase tracking-widest">
-                  {codeMode ? t('event_details_screen.promo_code') : isGuestlist ? t('event_details_screen.promo_code_required') : t('event_details_screen.batch_active_modal', { batch: currentBatchName })}
+                  {codeMode ? t('event_details_screen.promo_code') : isGuestlist ? t('event_details_screen.promo_code_required') : t('event_details_screen.batch_active_modal', { batch: activeName })}
                 </span>
               </div>
               <button onClick={() => setShowModal(false)} className="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center font-bold text-on-surface-variant active:scale-95">✕</button>
@@ -537,7 +657,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                     <div className="flex items-center gap-6">
                       <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="w-10 h-10 rounded-[1rem] bg-surface border border-outline-variant/40 flex items-center justify-center font-bold text-xl text-on-surface shadow-sm active:scale-95">-</button>
                       <span className="font-headline font-bold text-xl w-4 text-center text-on-surface">{quantity}</span>
-                      <button onClick={() => setQuantity(Math.min(10, Math.min(quantity + 1, batchAvailable)))} className="w-10 h-10 rounded-[1rem] bg-surface border border-outline-variant/40 flex items-center justify-center font-bold text-xl text-on-surface shadow-sm active:scale-95">+</button>
+                      <button onClick={() => setQuantity(Math.min(10, Math.min(quantity + 1, activeAvailable)))} className="w-10 h-10 rounded-[1rem] bg-surface border border-outline-variant/40 flex items-center justify-center font-bold text-xl text-on-surface shadow-sm active:scale-95">+</button>
                     </div>
                   </div>
                 )}
@@ -599,9 +719,11 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                   </button>
                 ) : (
                   <div className="space-y-2">
-                    <p className="text-center text-xs font-bold uppercase tracking-widest text-on-surface-variant">
-                      {t('event_details_screen.proceed_to_payment', { total: finalTotal })}
+                    {/* Сумму с комиссией не считаем: итог (total_to_pay, service_fee) покажет страница оплаты */}
+                    <p className="text-center text-sm font-bold text-on-surface">
+                      {quantity} × {basePrice} PLN <span className="text-on-surface-variant font-medium">{CLx.perTicket}</span>
                     </p>
+                    <p className="text-center text-[11px] text-on-surface-variant">{CLx.feeAtCheckout}</p>
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         onClick={() => handlePurchase('card')}
