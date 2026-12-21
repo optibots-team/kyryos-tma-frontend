@@ -17,7 +17,7 @@ type UserRole = string | null;
 type ScanState = 'idle' | 'loading' | 'success' | 'error' | 'wrong_event' | 'expired';
 
 // 🎫 Категория доступа из ответа scan-ticket: охрана по ней понимает, какую ленточку надеть
-type AccessCategory = 'FAN' | 'YBC' | 'TABLE';
+type AccessCategory = 'FAN' | 'BACKSTAGE' | 'YBC' | 'TABLE';
 
 interface ScanResult {
   state: ScanState;
@@ -26,10 +26,9 @@ interface ScanResult {
 }
 
 function parseAccessCategory(v: unknown): AccessCategory | null {
-  return null; 
   const s = typeof v === 'string' ? v.trim().toUpperCase() : '';
   if (s === 'TABLES') return 'TABLE'; // на всякий случай
-  return s === 'FAN' || s === 'YBC' || s === 'TABLE' ? s : null;
+  return s === 'FAN' || s === 'BACKSTAGE' || s === 'YBC' || s === 'TABLE' ? s : null;
 }
 
 interface EventOption {
@@ -295,11 +294,12 @@ function buildErrorResult(message: string, data?: any): ScanResult {
 // ---- Sub-components -----------------------------------------
 
 // 🎫 Огромная плашка категории — цвета как у браслетов S.V.E.T:
-// FAN — белый, YBC — красный, TABLE — зелёный со свечением. Белая рамка отделяет плашку от цвета статуса.
+// FAN — красный, BACKSTAGE — зелёный, TABLE — оранжевый (браслеты NYE 31.12). Белая рамка отделяет плашку от цвета статуса.
 const CATEGORY_BANNER_STYLES: Record<AccessCategory, string> = {
-  FAN: 'bg-white text-black',
+  FAN: 'bg-[#E11D2E] text-white',
   YBC: 'bg-[#E11D2E] text-white',
-  TABLE: 'bg-[#22E26B] text-black shadow-[0_0_45px_rgba(34,226,107,0.85)]',
+  BACKSTAGE: 'bg-[#4CB82B] text-white',
+  TABLE: 'bg-[#F97316] text-white',
 }
 
 function CategoryBanner({ category }: { category?: AccessCategory | null }) {
@@ -330,15 +330,15 @@ function ResultDisplay({ result }: { result: ScanResult }) {
   }
 
   if (result.state === 'success') {
-    // 🪑 TABLE — весь экран ярко-зелёный со свечением; остальные категории — обычный зелёный экран + цветная плашка
+    // 🪑 TABLE — весь экран оранжевый; остальные категории — обычный зелёный экран + цветная плашка
     const isTable = result.accessCategory === 'TABLE'
     return (
-      <div className={`w-full px-5 py-6 rounded-2xl text-center animate-in zoom-in-95 duration-200 ${isTable ? 'bg-[#22E26B]/25 border-2 border-[#22E26B] shadow-[0_0_40px_rgba(34,226,107,0.5)]' : 'bg-emerald-500/20 border border-emerald-500/40'}`}>
+      <div className={`w-full px-5 py-6 rounded-2xl text-center animate-in zoom-in-95 duration-200 ${isTable ? 'bg-[#F97316]/25 border-2 border-[#F97316]' : 'bg-emerald-500/20 border border-emerald-500/40'}`}>
         <CategoryBanner category={result.accessCategory} />
-        <div className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-3 ${isTable ? 'bg-[#22E26B] shadow-[0_0_24px_rgba(34,226,107,0.8)]' : 'bg-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.4)]'}`}>
+        <div className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-3 ${isTable ? 'bg-[#F97316] shadow-[0_0_20px_rgba(249,115,22,0.5)]' : 'bg-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.4)]'}`}>
           <span className="text-white text-3xl font-bold">✓</span>
         </div>
-        <p className={`font-bold text-lg whitespace-pre-line ${isTable ? 'text-[#7CFFAA]' : 'text-emerald-400'}`}>{result.message}</p>
+        <p className={`font-bold text-lg whitespace-pre-line ${isTable ? 'text-orange-300' : 'text-emerald-400'}`}>{result.message}</p>
       </div>
     )
   }
