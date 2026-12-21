@@ -268,7 +268,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   } as any)[lang === 'uk' ? 'ua' : lang] || null;
   const CLx = CL || { soldOut: 'ПРОДАНО', onSale: 'В ПРОДАЖЕ', soon: 'Скоро', buy: 'Купить', catSoldOut: 'SOLD OUT', choose: 'Выбрать билет', from: 'Вход от', perTicket: 'за билет', feeAtCheckout: 'Сервисный сбор и итоговая сумма — на странице оплаты' };
   const CAT_STYLE: Record<string, { dot: string; border: string }> = {
-    FAN: { dot: 'bg-white border border-zinc-400', border: 'border-outline-variant/50' },
+    FAN: { dot: 'bg-[#E11D2E]', border: 'border-[#E11D2E]/50' },
     BACKSTAGE: { dot: 'bg-[#4CB82B]', border: 'border-[#4CB82B]/50' },
   };
 
