@@ -166,7 +166,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
   ];
   const svetPartners = [
     { name: 'KYRIOS', sub: 'Event agency', url: 'https://www.instagram.com/kyrioseventagency?igsh=YWplZ2RvenozN2Vj' },
-    { name: 'SVET', sub: '@letunasvet.ua', url: 'https://www.instagram.com/letunasvet.ua/' },
+    { name: 'S.V.E.T.', sub: '@letunasvet.ua', url: 'https://www.instagram.com/letunasvet.ua?knvt=MWhsYWVjMWhhM3B3Zw==' },
   ];
   // BAL DE ROÁR (12.12): только KYRIOS и ROAR
   const isRoarEvent = event.id === '0889b3f6-cebd-4362-ade3-4e2dcace764e' || /BAL\s+DE\s+RO/i.test(event.title || '');
@@ -177,7 +177,9 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
     { name: 'YBC WARSAW', sub: 'Young Business Club', url: 'https://www.instagram.com/ybc.warsaw?fqnt=MXdmb2xxZ3JvOGVmag==' },
     { name: 'NICE GUYS', sub: '@itsniceguys__', url: 'https://www.instagram.com/itsniceguys__?knvt=MXFjeWIxdzNtY2p5cQ==' },
   ];
-  const partners = isSvetEvent ? svetPartners : isRoarEvent ? roarPartners : allPartners;
+  // 🎆 NEW YEAR'S EVE with KOROLOVA (31.12): партнёры KYRIOS и S.V.E.T.
+  const isNyeEvent = /NEW\s*YEAR|KOROLOVA/i.test(event.title || '');
+  const partners = (isSvetEvent || isNyeEvent) ? svetPartners : isRoarEvent ? roarPartners : allPartners;
   const codeOnly = isGuestlist || codeMode; // модалка только с вводом кода
   const lang = (i18n.language || 'ru').slice(0, 2).toLowerCase();
   const L = ({
@@ -300,6 +302,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
 
   return (
     <div className="min-h-screen bg-background pb-16">
+      <ShimmerStyles />
       <header className="w-full sticky top-0 z-50 bg-surface-variant/70 backdrop-blur-xl flex items-center justify-center px-6 pt-[calc(1.5rem+var(--safe-top))] pb-2 border-b border-outline-variant/30">
         <img src="/logo.png" alt="Kyrios Logo" className="h-[55px] w-auto object-contain dark:invert" />
       </header>
@@ -440,7 +443,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                                     {!event.sales_paused && (
                                       <button
                                         onClick={() => openCategory(cat)}
-                                        className="px-4 py-2 bg-[#A50021] text-white text-xs font-black rounded-xl active:scale-95 transition-all"
+                                        className="kyr-shimmer-btn px-4 py-2 text-white text-xs font-black rounded-xl active:scale-95 transition-all"
                                       >
                                         {CLx.buy}
                                       </button>
@@ -569,7 +572,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                   <button
                     onClick={() => document.getElementById('ticket-categories')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                     disabled={allCatsSoldOut}
-                    className="px-8 py-4 bg-[#A50021] text-white font-headline font-black text-sm rounded-[1.5rem] shadow-[0_4px_16px_rgba(165,0,33,0.3)] active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none"
+                    className="kyr-shimmer-btn px-8 py-4 text-white font-headline font-black text-sm rounded-[1.5rem] shadow-[0_4px_16px_rgba(165,0,33,0.3)] active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none"
                   >
                     {allCatsSoldOut ? t('event_details_screen.sold_out_btn') : CLx.choose}
                   </button>
@@ -583,7 +586,7 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
                     }
                   }}
                   disabled={batchAvailable === 0 && !isGuestlist}
-                  className="px-8 py-4 bg-[#A50021] text-white font-headline font-black text-sm rounded-[1.5rem] shadow-[0_4px_16px_rgba(165,0,33,0.3)] active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none"
+                  className="kyr-shimmer-btn px-8 py-4 text-white font-headline font-black text-sm rounded-[1.5rem] shadow-[0_4px_16px_rgba(165,0,33,0.3)] active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none"
                 >
                   {batchAvailable === 0 && !isGuestlist ? t('event_details_screen.sold_out_btn') : mainButtonText}
                 </button>
@@ -793,16 +796,6 @@ function PoolBar({ capacity, available, name }: { capacity: number; available: n
   const label = `${name ? `${name} · ` : ''}${Math.round(pct)}% tickets left`;
   return (
     <div className="relative w-full h-5 rounded-full overflow-hidden bg-zinc-200/70 dark:bg-zinc-700/50">
-      <style>{`
-        @keyframes kyrPoolShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-        .kyr-pool-fill {
-          background-color: #A50021;
-          background-image: linear-gradient(110deg, #A50021 0%, #A50021 35%, #E0284A 50%, #A50021 65%, #A50021 100%);
-          background-size: 200% 100%;
-          animation: kyrPoolShimmer 3.5s linear infinite;
-        }
-        @media (prefers-reduced-motion: reduce) { .kyr-pool-fill { animation: none; } }
-      `}</style>
       <div
         className="kyr-pool-fill h-full rounded-full transition-[width] duration-1000 ease-out ml-auto"
         style={{ width: `${pct}%` }}
@@ -814,5 +807,22 @@ function PoolBar({ capacity, available, name }: { capacity: number; available: n
         {label}
       </span>
     </div>
+  );
+}
+
+// ✨ Переливающийся блик: шкала (.kyr-pool-fill) и кнопки покупки (.kyr-shimmer-btn)
+function ShimmerStyles() {
+  return (
+    <style>{`
+      @keyframes kyrShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+      .kyr-pool-fill, .kyr-shimmer-btn {
+        background-color: #A50021;
+        background-image: linear-gradient(110deg, #A50021 0%, #A50021 35%, #E0284A 50%, #A50021 65%, #A50021 100%);
+        background-size: 200% 100%;
+        animation: kyrShimmer 3.5s linear infinite;
+      }
+      .kyr-shimmer-btn:disabled { animation: none; background-image: none; }
+      @media (prefers-reduced-motion: reduce) { .kyr-pool-fill, .kyr-shimmer-btn { animation: none; } }
+    `}</style>
   );
 }
