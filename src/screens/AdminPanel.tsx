@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Screen } from '../App';
 import AdminGuests from '../components/AdminGuests';
 import InviteCode from '../components/InviteCode';
+import CategoryBadge, { CATEGORY_COLORS, normCategory } from '../components/CategoryBadge';
 
 interface AdminPanelProps {
   onNavigate: (s: Screen) => void;
@@ -16,8 +17,9 @@ interface AdminPanelProps {
 }
 
 interface EventItem { id: string; title: string; event_date: string; is_upcoming?: boolean; }
-interface CodeItem { code: string; used_count: number; guest_name: string; guest_instagram: string; link?: string | null; }
-interface InviteItem { code: string; link: string | null; }
+interface CodeItem { code: string; used_count: number; guest_name: string; guest_instagram: string; link?: string | null; access_category?: string | null; }
+interface InviteItem { code: string; link: string | null; access_category?: string | null; }
+interface PromoType { id: string; name: string; access_category: string; is_default?: boolean; capacity?: number | null; seats_left: number | null; }
 interface GuestTicketType { id: string; name: string; seats_left: number | null; }
 interface BroadcastJob { id: string; message_text: string; status: string; total_recipients: number; created_at: string; }
 interface UserItem { id: string; telegram_id: string; username: string; first_name: string; last_name: string; role: string; is_blacklisted: boolean; }
@@ -25,7 +27,8 @@ interface UserItem { id: string; telegram_id: string; username: string; first_na
 interface LiveData {
   total_issued: number; total_scanned: number; remaining: number; conversion: number;
   hourly: Array<{ hour: string; count: number }>;
-  recent_scans: Array<{ ticket_code: string; scanned_at: string; username: string; first_name: string }>;
+  recent_scans: Array<{ ticket_code: string; scanned_at: string; username: string; first_name: string; category?: string | null }>;
+  by_category?: Array<{ category: string; issued: number; scanned: number; remaining?: number }>;
   updated_at: string;
 }
 
@@ -73,6 +76,9 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
   const [generateCount, setGenerateCount] = useState<number>(10);
   const [generatedCodes, setGeneratedCodes] = useState<InviteItem[]>([]);
   const [generatePrefix, setGeneratePrefix] = useState(''); // свой префикс кода — только для админа
+  const [generateCategory, setGenerateCategory] = useState<'FAN' | 'BACKSTAGE'>('FAN'); // категория кодов — только для админа
+  const [promoTypes, setPromoTypes] = useState<PromoType[]>([]); // бесплатные промо-пулы события (FAN / BACKSTAGE) и остаток мест
+  const [codesCatFilter, setCodesCatFilter] = useState(''); // фильтр «Мои коды»: '' | FAN | BACKSTAGE
   const [guestTicketType, setGuestTicketType] = useState<GuestTicketType | null>(null); // гостевой список и остаток мест
   const [codesWarning, setCodesWarning] = useState<string | null>(null); // нет гостевого списка → коды займут платные места
   const [myCodesList, setMyCodesList] = useState<CodeItem[]>([]);
@@ -122,6 +128,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
       prefixError: 'Префикс: от 2 до 12 латинских букв или цифр',
       seatsLeft: (n: number | null, name: string) => n === null ? `Гостевой список «${name}»` : `Гостевой список «${name}»: осталось ${n} мест`,
       warning: 'Для события не настроен гостевой список — коды займут места в платном пуле',
+      catLabel: 'Категория кодов', freeLeft: 'Осталось бесплатных мест', all: 'Все', entered: 'вошло', of: 'из',
       newCodes: 'Новые коды', share: 'Поделиться', copy: 'Скопировать ссылку', copied: 'Скопировано', qr: 'Показать QR', hideQr: 'Скрыть QR',
       invite: (title: string) => `Приглашение на ${title}`,
     },
@@ -130,6 +137,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
       prefixError: 'Префікс: від 2 до 12 латинських літер або цифр',
       seatsLeft: (n: number | null, name: string) => n === null ? `Гостьовий список «${name}»` : `Гостьовий список «${name}»: залишилось ${n} місць`,
       warning: 'Для заходу не налаштовано гостьовий список — коди займуть місця в платному пулі',
+      catLabel: 'Категорія кодів', freeLeft: 'Залишилось безкоштовних місць', all: 'Усі', entered: 'увійшло', of: 'з',
       newCodes: 'Нові коди', share: 'Поділитися', copy: 'Скопіювати посилання', copied: 'Скопійовано', qr: 'Показати QR', hideQr: 'Сховати QR',
       invite: (title: string) => `Запрошення на ${title}`,
     },
@@ -138,6 +146,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
       prefixError: 'Prefix: 2 to 12 Latin letters or digits',
       seatsLeft: (n: number | null, name: string) => n === null ? `Guest list “${name}”` : `Guest list “${name}”: ${n} seats left`,
       warning: 'No guest list is set up for this event — codes will take seats from the paid pool',
+      catLabel: 'Code category', freeLeft: 'Free seats left', all: 'All', entered: 'in', of: 'of',
       newCodes: 'New codes', share: 'Share', copy: 'Copy link', copied: 'Copied', qr: 'Show QR', hideQr: 'Hide QR',
       invite: (title: string) => `Invitation to ${title}`,
     },
@@ -248,6 +257,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
       setMyCodesList(data.codes || []);
       if (data.ticket_type !== undefined) setGuestTicketType(data.ticket_type);
       if (data.warning !== undefined) setCodesWarning(data.warning || null);
+      setPromoTypes(Array.isArray(data.promo_types) ? data.promo_types : []);
     } catch (e) { console.error(e); } finally { setLoading(false); }
   };
 
@@ -266,13 +276,15 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
         event_id: selectedActiveEventId,
         count,
         ...(isAdmin && prefix ? { prefix } : {}),
+        ...(isAdmin ? { access_category: generateCategory } : {}),
       });
       const invites: InviteItem[] = Array.isArray(data.invites)
-        ? data.invites.map((i: any) => ({ code: i.code, link: i.link || null }))
-        : (data.codes || []).map((c: string) => ({ code: c, link: null }));
+        ? data.invites.map((i: any) => ({ code: i.code, link: i.link || null, access_category: i.access_category || data.access_category || null }))
+        : (data.codes || []).map((c: string) => ({ code: c, link: null, access_category: data.access_category || null }));
       setGeneratedCodes(invites);
       if (data.ticket_type !== undefined) setGuestTicketType(data.ticket_type);
       setCodesWarning(data.warning || null);
+      if (Array.isArray(data.promo_types)) setPromoTypes(data.promo_types);
       showSuccess(t('admin_panel_screen.generated_toast', { count: data.count ?? invites.length }));
       fetchCodesData();
     } catch (e) { console.error(e); } finally { setLoading(false); }
@@ -586,7 +598,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
               <h3 className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant/70">{t('admin_panel_screen.active_pool_registry')}</h3>
               <select
                 value={selectedActiveEventId}
-                onChange={(e) => { setSelectedActiveEventId(e.target.value); setGeneratedCodes([]); setGuestTicketType(null); setCodesWarning(null); }}
+                onChange={(e) => { setSelectedActiveEventId(e.target.value); setGeneratedCodes([]); setGuestTicketType(null); setCodesWarning(null); setPromoTypes([]); setCodesCatFilter(''); }}
                 className="w-full bg-surface-container border border-outline-variant/40 rounded-2xl px-5 py-4 text-sm font-black text-on-surface focus:outline-none"
               >
                 {activeEvents.map(ev => (
@@ -628,12 +640,38 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
               </div>
               {isAdmin && <p className="text-xs text-on-surface-variant -mt-2 ml-1">{cx.prefixHint}</p>}
 
+              {/* Категория кодов: FAN / BACKSTAGE — только админ (промоутеру сервер ответит 403) */}
+              {isAdmin && (
+                <div>
+                  <span className="block text-xs font-bold text-on-surface-variant mb-1.5 ml-1">{cx.catLabel}</span>
+                  <div className="flex gap-1 p-1 bg-surface-container rounded-2xl" role="radiogroup" aria-label={cx.catLabel}>
+                    {(['FAN', 'BACKSTAGE'] as const).map(c => (
+                      <button key={c} role="radio" aria-checked={generateCategory === c} onClick={() => setGenerateCategory(c)}
+                        className={`flex-1 py-3 rounded-xl text-xs font-black tracking-wide transition-all ${generateCategory === c ? 'text-white shadow-sm' : 'text-on-surface-variant'}`}
+                        style={generateCategory === c ? { backgroundColor: CATEGORY_COLORS[c] } : undefined}>
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <button onClick={handleGenerate} disabled={loading || !selectedActiveEventId} className="w-full py-4 bg-[#A50021] text-white rounded-2xl flex items-center justify-center gap-2 text-xs font-black uppercase tracking-widest active:scale-[0.98] transition-all disabled:opacity-50">
                 <PlusCircle size={16} /> {t('admin_panel_screen.generate_array')}
               </button>
 
-              {/* Остаток мест гостевого списка */}
-              {guestTicketType && (
+              {/* Остаток бесплатных мест по категориям (promo_types), иначе — по гостевому списку */}
+              {promoTypes.length > 0 ? (
+                <p className="text-sm font-bold text-on-surface-variant text-center flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+                  <span>{cx.freeLeft}:</span>
+                  {promoTypes.map(pt => (
+                    <span key={pt.id} className="inline-flex items-center gap-1.5">
+                      <CategoryBadge category={pt.access_category} size="xs" />
+                      <span className="text-on-surface tabular-nums">{pt.seats_left ?? '∞'}</span>
+                    </span>
+                  ))}
+                </p>
+              ) : guestTicketType && (
                 <p className="text-sm font-bold text-on-surface-variant text-center">
                   {cx.seatsLeft(guestTicketType.seats_left, guestTicketType.name)}
                 </p>
@@ -644,7 +682,8 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                   <p className="text-sm font-bold text-on-surface">{cx.newCodes}: {generatedCodes.length}</p>
                   <div className="space-y-3 max-h-[28rem] overflow-y-auto -mx-1 px-1">
                     {generatedCodes.map(inv => (
-                      <InviteCode key={inv.code} code={inv.code} link={inv.link} eventTitle={codesEventTitle} labels={inviteLabels} />
+                      <InviteCode key={inv.code} code={inv.code} link={inv.link} eventTitle={codesEventTitle} labels={inviteLabels}
+                        badge={<CategoryBadge category={inv.access_category} />} />
                     ))}
                   </div>
                 </div>
@@ -656,8 +695,22 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                 <h3 className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant/70">{t('admin_panel_screen.my_pool_allocations')}</h3>
                 <span className="text-[10px] font-black bg-surface-container text-on-surface-variant px-2.5 py-1 rounded-full">{t('admin_panel_screen.size_label', { count: myCodesList.length })}</span>
               </div>
+              {(() => {
+                const cats: string[] = Array.from(new Set<string>(myCodesList.map(r => normCategory(r.access_category)).filter(Boolean))).sort((x, y) => (x === 'FAN' ? 0 : x === 'BACKSTAGE' ? 1 : 2) - (y === 'FAN' ? 0 : y === 'BACKSTAGE' ? 1 : 2));
+                return cats.length > 1 ? (
+                  <div className="flex gap-1 p-1 bg-surface-container rounded-xl" role="tablist">
+                    {['', ...cats].map(c => (
+                      <button key={c || 'all'} role="tab" aria-selected={codesCatFilter === c} onClick={() => setCodesCatFilter(c)}
+                        className={`flex-1 py-2 rounded-lg text-xs font-black transition-all ${codesCatFilter === c ? 'bg-surface text-on-surface shadow-sm' : 'text-on-surface-variant'}`}
+                        style={codesCatFilter === c && c ? { color: CATEGORY_COLORS[c] } : undefined}>
+                        {c || cx.all}
+                      </button>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
               <div className="space-y-3">
-                {myCodesList.map((row) => {
+                {myCodesList.filter(r => !codesCatFilter || normCategory(r.access_category) === codesCatFilter).map((row) => {
                   const isEditing = editingRow === row.code;
                   const startEdit = () => { setEditingRow(row.code); setTempGuestName(row.guest_name || ''); setTempGuestInstagram(row.guest_instagram || ''); };
                   return (
@@ -667,11 +720,14 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                       link={row.link}
                       eventTitle={codesEventTitle}
                       labels={inviteLabels}
-                      badge={row.used_count > 0 ? (
-                        <span className="shrink-0 text-[10px] bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-500/30 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_used')}</span>
-                      ) : (
-                        <span className="shrink-0 text-[10px] bg-surface-container text-on-surface-variant/60 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_idle')}</span>
-                      )}
+                      badge={<span className="flex items-center gap-1.5 shrink-0">
+                        <CategoryBadge category={row.access_category} />
+                        {row.used_count > 0 ? (
+                          <span className="shrink-0 text-[10px] bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-500/30 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_used')}</span>
+                        ) : (
+                          <span className="shrink-0 text-[10px] bg-surface-container text-on-surface-variant/60 px-2 py-0.5 rounded-md uppercase font-black">{t('admin_panel_screen.status_idle')}</span>
+                        )}
+                      </span>}
                     >
                       {isEditing ? (
                         <div className="flex gap-2">
@@ -726,6 +782,24 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                     </div>
                   </div>
                 </section>
+
+                {Array.isArray(detailedStats.by_category) && detailedStats.by_category.length > 1 && (
+                  <section className="grid grid-cols-2 gap-3">
+                    {detailedStats.by_category.map((c: any) => {
+                      const cat = normCategory(c.category);
+                      return (
+                        <div key={cat} className="bg-surface rounded-[1.5rem] p-4 border-2" style={{ borderColor: `${CATEGORY_COLORS[cat] || '#71717a'}66` }}>
+                          <CategoryBadge category={cat} />
+                          <div className="mt-2 space-y-0.5 text-xs">
+                            <p className="flex justify-between"><span className="text-on-surface-variant">{t('admin_panel_screen.issued')}</span><span className="font-black font-mono text-on-surface">{c.issued}</span></p>
+                            <p className="flex justify-between"><span className="text-on-surface-variant">{t('admin_panel_screen.scanned')}</span><span className="font-black font-mono text-on-surface">{c.scanned}</span></p>
+                            <p className="flex justify-between"><span className="text-on-surface-variant">{t('admin_panel_screen.conversion')}</span><span className="font-black font-mono text-on-surface">{c.conversion}%</span></p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
 
                 <section className="bg-surface rounded-[2rem] p-6 border border-outline-variant/40 shadow-sm space-y-4">
                   <h3 className="text-[10px] font-black uppercase tracking-widest text-on-surface-variant/70">{t('admin_panel_screen.by_series')}</h3>
@@ -986,6 +1060,27 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                   </div>
                 </section>
 
+                {/* По категориям: «FAN: вошло X из Y», «BACKSTAGE: вошло X из Y» */}
+                {liveData.by_category && liveData.by_category.length > 1 && (
+                  <section className="grid grid-cols-2 gap-3">
+                    {liveData.by_category.map(c => {
+                      const cat = normCategory(c.category);
+                      const pct = c.issued > 0 ? Math.round((c.scanned / c.issued) * 100) : 0;
+                      return (
+                        <div key={cat} className="bg-surface rounded-[1.5rem] p-4 border-2" style={{ borderColor: `${CATEGORY_COLORS[cat] || '#71717a'}66` }}>
+                          <CategoryBadge category={cat} />
+                          <p className="mt-2 text-sm text-on-surface-variant">
+                            {cx.entered} <span className="font-black text-on-surface text-lg tabular-nums">{c.scanned}</span> {cx.of} <span className="font-bold tabular-nums">{c.issued}</span>
+                          </p>
+                          <div className="mt-2 h-1.5 rounded-full bg-surface-container overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: CATEGORY_COLORS[cat] || '#71717a' }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+
                 <section className="bg-surface rounded-[2rem] p-6 border border-outline-variant/40 shadow-sm space-y-4">
                   <h3 className="text-[10px] font-black uppercase tracking-widest text-on-surface-variant/70 flex items-center gap-1"><Clock size={12} /> {t('admin_panel_screen.hourly_scan_influx')}</h3>
                   <div className="flex items-end justify-between h-24 pt-4 border-b border-outline-variant/30 px-2">
@@ -1012,7 +1107,7 @@ export default function AdminPanel({ onNavigate, userRole: initialRole }: AdminP
                     {liveData.recent_scans?.map((scan, idx) => (
                       <div key={idx} className="p-3 bg-surface-container border border-outline-variant/30 rounded-2xl flex justify-between items-center">
                         <div>
-                          <p className="text-xs font-black text-on-surface">{scan.first_name || 'Guest'}</p>
+                          <p className="text-xs font-black text-on-surface flex items-center gap-1.5">{scan.first_name || 'Guest'} <CategoryBadge category={scan.category} size="xs" /></p>
                           <p className="text-[10px] font-bold text-blue-600 dark:text-blue-400" onClick={() => openTgUser(scan.username)}>@{scan.username || 'unknown'}</p>
                         </div>
                         <div className="text-right">
