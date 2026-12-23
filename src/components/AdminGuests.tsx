@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Search, RefreshCw, Download, CheckCircle2, X } from 'lucide-react';
+import CategoryBadge, { CATEGORY_COLORS, normCategory } from './CategoryBadge';
 
 const API_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-api`;
 
@@ -24,6 +25,9 @@ type Attendee = {
   telegram_id?: string | number | null;
   is_web_guest?: boolean;
   pool?: string | null;
+  pool_label?: string | null;     // готовая подпись «BACKSTAGE · 1-я партия»
+  category?: string | null;       // FAN | BACKSTAGE
+  is_promo_pool?: boolean;
   access_category?: string | null;
   checked_in?: boolean;
   checked_in_at?: string | null;
@@ -43,8 +47,12 @@ type Attendee = {
   email?: string | null;
 };
 
-type PoolRow = { pool: string; issued: number; checked_in: number; revenue?: number };
-type Summary = { issued: number; checked_in: number; revenue?: number; by_pool?: PoolRow[] };
+type PoolRow = { pool: string; pool_label?: string; category?: string; is_promo_pool?: boolean; issued: number; checked_in: number; revenue?: number };
+type CategoryRow = { category: string; issued: number; checked_in: number; revenue?: number };
+type Summary = { issued: number; checked_in: number; revenue?: number; by_pool?: PoolRow[]; by_category?: CategoryRow[] };
+
+const poolKey = (g: { pool?: string | null; pool_label?: string | null }) => g.pool_label || g.pool || '';
+const catOf = (g: { category?: string | null; access_category?: string | null }) => normCategory(g.category || g.access_category);
 
 // ---------- тексты ----------
 const TEXTS = {
@@ -56,7 +64,8 @@ const TEXTS = {
     csv: 'Выгрузить CSV', refresh: 'Обновить', checkin: 'Отметить вход',
     confirm: (n: string) => `Отметить вход гостя ${n}?`, cameAt: 'пришёл', scan: 'скан', manual: 'вручную',
     withFee: 'с комиссией', webGuest: 'без Telegram', empty: 'Никого не нашли', shown: 'Показано',
-    error: 'Не удалось загрузить список', noName: 'Гость без имени', promo: 'Код', promoter: 'Промоутер',
+    error: 'Не удалось загрузить список',
+    all: 'Все', total: 'Всего', promoPool: 'промо', noName: 'Гость без имени', promo: 'Код', promoter: 'Промоутер',
   },
   ua: {
     title: 'Гості', back: 'Назад', event: 'Захід', loading: 'Завантаження…', noEvents: 'Немає заходів',
@@ -66,7 +75,8 @@ const TEXTS = {
     csv: 'Вивантажити CSV', refresh: 'Оновити', checkin: 'Відмітити вхід',
     confirm: (n: string) => `Відмітити вхід гостя ${n}?`, cameAt: 'прийшов', scan: 'скан', manual: 'вручну',
     withFee: 'з комісією', webGuest: 'без Telegram', empty: 'Нікого не знайшли', shown: 'Показано',
-    error: 'Не вдалося завантажити список', noName: 'Гість без імені', promo: 'Код', promoter: 'Промоутер',
+    error: 'Не вдалося завантажити список',
+    all: 'Усі', total: 'Усього', promoPool: 'промо', noName: 'Гість без імені', promo: 'Код', promoter: 'Промоутер',
   },
   en: {
     title: 'Guests', back: 'Back', event: 'Event', loading: 'Loading…', noEvents: 'No events',
@@ -76,7 +86,8 @@ const TEXTS = {
     csv: 'Export CSV', refresh: 'Refresh', checkin: 'Check in',
     confirm: (n: string) => `Check in ${n}?`, cameAt: 'in', scan: 'scan', manual: 'manual',
     withFee: 'incl. fee', webGuest: 'no Telegram', empty: 'No guests found', shown: 'Shown',
-    error: 'Could not load the list', noName: 'Unnamed guest', promo: 'Code', promoter: 'Promoter',
+    error: 'Could not load the list',
+    all: 'All', total: 'Total', promoPool: 'promo', noName: 'Unnamed guest', promo: 'Code', promoter: 'Promoter',
   },
 };
 
@@ -93,7 +104,6 @@ const fmtMoney = (v?: number | null) =>
 const guestName = (a: Attendee) =>
   a.name || (a.username ? `@${a.username}` : a.telegram_id ? `ID ${a.telegram_id}` : a.ticket_code);
 
-const POOL_COLORS = ['#22c55e', '#06b6d4', '#8b5cf6', '#f59e0b', '#f97316', '#A50021'];
 
 function openTelegram(a: Attendee) {
   const tg = window.Telegram?.WebApp;
@@ -145,6 +155,7 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
   const [poolF, setPoolF] = useState('');
   const [statusF, setStatusF] = useState<'' | 'in' | 'out'>('');
   const [channelF, setChannelF] = useState('');
+  const [catF, setCatF] = useState(''); // '' | FAN | BACKSTAGE
 
   // события
   useEffect(() => {
@@ -175,23 +186,34 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
 
   useEffect(() => {
     if (eventId) load(eventId);
-    setPoolF(''); setStatusF(''); setChannelF(''); setQ('');
+    setPoolF(''); setStatusF(''); setChannelF(''); setCatF(''); setQ('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventId]);
 
   const hasPrices = useMemo(() => guests.some(g => g.price !== undefined) || summary?.revenue !== undefined, [guests, summary]);
   const hasChannel = useMemo(() => guests.some(g => g.channel), [guests]);
-  const pools = useMemo(() => {
-    const fromSummary = (summary?.by_pool || []).map(p => p.pool);
-    const fromGuests = guests.map(g => g.pool).filter(Boolean) as string[];
-    return Array.from(new Set([...fromSummary, ...fromGuests]));
+  // Категории события (FAN / BACKSTAGE): из summary.by_category или из самих гостей
+  const categories = useMemo(() => {
+    const fromSummary = (summary?.by_category || []).map(c => normCategory(c.category));
+    const fromGuests = guests.map(catOf).filter(Boolean);
+    return Array.from(new Set<string>([...fromSummary, ...fromGuests])).filter(Boolean);
   }, [summary, guests]);
-  const poolColor = (p?: string | null) => POOL_COLORS[Math.max(0, pools.indexOf(p || '')) % POOL_COLORS.length];
+  const hasCategories = categories.length > 1;
+
+  // Партии для фильтра — с учётом выбранной категории
+  const pools = useMemo(() => {
+    const fromSummary = (summary?.by_pool || [])
+      .filter(p => !catF || normCategory(p.category) === catF)
+      .map(p => poolKey(p));
+    const fromGuests = guests.filter(g => !catF || catOf(g) === catF).map(poolKey);
+    return Array.from(new Set([...fromSummary, ...fromGuests])).filter(Boolean);
+  }, [summary, guests, catF]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return guests.filter(g => {
-      if (poolF && g.pool !== poolF) return false;
+      if (catF && catOf(g) !== catF) return false;
+      if (poolF && poolKey(g) !== poolF) return false;
       if (statusF === 'in' && !g.checked_in) return false;
       if (statusF === 'out' && g.checked_in) return false;
       if (channelF && g.channel !== channelF) return false;
@@ -201,7 +223,7 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
       }
       return true;
     });
-  }, [guests, q, poolF, statusF, channelF]);
+  }, [guests, q, poolF, statusF, channelF, catF]);
 
   const handleCheckin = async (g: Attendee) => {
     if (!(await askConfirm(tx.confirm(guestName(g))))) return;
@@ -215,7 +237,8 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
       setSummary(s => s ? {
         ...s,
         checked_in: s.checked_in + 1,
-        by_pool: s.by_pool?.map(p => p.pool === g.pool ? { ...p, checked_in: p.checked_in + 1 } : p),
+        by_pool: s.by_pool?.map(p => poolKey(p) === poolKey(g) ? { ...p, checked_in: p.checked_in + 1 } : p),
+        by_category: s.by_category?.map(c => normCategory(c.category) === catOf(g) ? { ...c, checked_in: c.checked_in + 1 } : c),
       } : s);
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
     } catch (e: any) {
@@ -228,7 +251,7 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
 
   const exportCsv = () => {
     const cols: (keyof Attendee)[] = [
-      'name', 'username', 'telegram_id', 'phone', 'email', 'ticket_code', 'pool', 'access_category',
+      'name', 'username', 'telegram_id', 'phone', 'email', 'ticket_code', 'category', 'pool', 'pool_label', 'is_promo_pool', 'access_category',
       'price', 'price_includes_fee', 'order_total', 'order_quantity', 'promo_code', 'promoter', 'channel',
       'purchased_at', 'checked_in', 'checked_in_at', 'checkin_method', 'scanned_by',
     ];
@@ -279,8 +302,32 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
 
       {error && <p className="text-sm font-bold text-red-500">{error}</p>}
 
-      {/* Итоги */}
-      {summary && (
+      {/* Итоги: при нескольких категориях — карточка на каждую (FAN / BACKSTAGE), иначе общие */}
+      {summary && hasCategories && summary.by_category && summary.by_category.length > 0 ? (
+        <section className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            {summary.by_category.map(c => {
+              const cat = normCategory(c.category);
+              return (
+                <div key={cat} className="bg-surface rounded-2xl p-4 border-2" style={{ borderColor: `${CATEGORY_COLORS[cat] || '#71717a'}66` }}>
+                  <CategoryBadge category={cat} />
+                  <div className="mt-3 space-y-1 text-sm">
+                    <p className="flex justify-between gap-2"><span className="text-on-surface-variant">{tx.issued}</span><span className="font-black text-on-surface tabular-nums">{c.issued}</span></p>
+                    <p className="flex justify-between gap-2"><span className="text-on-surface-variant">{tx.checkedIn}</span><span className="font-black text-on-surface tabular-nums">{c.checked_in}</span></p>
+                    {c.revenue !== undefined && c.revenue !== null && (
+                      <p className="flex justify-between gap-2"><span className="text-on-surface-variant">{tx.revenue}</span><span className="font-black text-on-surface tabular-nums">{fmtMoney(c.revenue)}</span></p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-on-surface-variant px-1">
+            {tx.total}: {summary.checked_in} / {summary.issued}
+            {summary.revenue !== undefined && summary.revenue !== null ? ` · ${fmtMoney(summary.revenue)}` : ''}
+          </p>
+        </section>
+      ) : summary && (
         <section className="grid grid-cols-2 gap-3">
           <div className="bg-surface rounded-2xl p-4 border border-outline-variant/40">
             <p className="text-xs text-on-surface-variant">{tx.issued}</p>
@@ -302,7 +349,7 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
         </section>
       )}
 
-      {/* По пулам */}
+      {/* Партии: таблица, сгруппированная по категориям (by_pool уже отсортирован: FAN, потом BACKSTAGE) */}
       {summary?.by_pool && summary.by_pool.length > 0 && (
         <section className="bg-surface rounded-2xl border border-outline-variant/40 overflow-hidden">
           <table className="w-full text-xs">
@@ -315,17 +362,27 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
               </tr>
             </thead>
             <tbody>
-              {summary.by_pool.map(p => (
-                <tr key={p.pool} className="border-t border-outline-variant/30 text-on-surface">
-                  <td className="px-4 py-2.5 font-bold">
-                    <span className="inline-block w-2 h-2 rounded-full mr-2 align-middle" style={{ backgroundColor: poolColor(p.pool) }} />
-                    {p.pool}
-                  </td>
-                  <td className="px-2 py-2.5 text-right tabular-nums">{p.issued}</td>
-                  <td className="px-2 py-2.5 text-right tabular-nums">{p.checked_in}</td>
-                  {hasPrices && <td className="px-4 py-2.5 text-right tabular-nums">{fmtMoney(p.revenue)}</td>}
-                </tr>
-              ))}
+              {summary.by_pool.map((p, i, arr) => {
+                const cat = normCategory(p.category);
+                const prevCat = i > 0 ? normCategory(arr[i - 1].category) : null;
+                const showGroup = hasCategories && cat && cat !== prevCat;
+                return [
+                  showGroup && (
+                    <tr key={`g-${cat}`} className="border-t border-outline-variant/30 bg-surface-container/40">
+                      <td colSpan={hasPrices ? 4 : 3} className="px-4 py-2"><CategoryBadge category={cat} /></td>
+                    </tr>
+                  ),
+                  <tr key={poolKey(p) || i} className="border-t border-outline-variant/30 text-on-surface">
+                    <td className="px-4 py-2.5 font-bold">
+                      {hasCategories ? p.pool : (p.pool_label || p.pool)}
+                      {p.is_promo_pool && <span className="ml-1.5 text-[10px] font-bold text-on-surface-variant">({tx.promoPool})</span>}
+                    </td>
+                    <td className="px-2 py-2.5 text-right tabular-nums">{p.issued}</td>
+                    <td className="px-2 py-2.5 text-right tabular-nums">{p.checked_in}</td>
+                    {hasPrices && <td className="px-4 py-2.5 text-right tabular-nums">{fmtMoney(p.revenue)}</td>}
+                  </tr>,
+                ];
+              })}
             </tbody>
           </table>
         </section>
@@ -333,6 +390,19 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
 
       {/* Поиск и фильтры */}
       <section className="space-y-2">
+        {hasCategories && (
+          <div className="flex gap-1 p-1 bg-surface-container rounded-xl" role="tablist">
+            {['', ...categories].map(c => (
+              <button key={c || 'all'} role="tab" aria-selected={catF === c}
+                onClick={() => { setCatF(c); setPoolF(''); }}
+                className={`flex-1 py-2 rounded-lg text-xs font-black transition-all ${catF === c ? 'bg-surface text-on-surface shadow-sm' : 'text-on-surface-variant'}`}
+                style={catF === c && c ? { color: CATEGORY_COLORS[c] } : undefined}
+              >
+                {c || tx.all}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="relative">
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant" />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder={tx.search} type="search"
@@ -395,11 +465,14 @@ export default function AdminGuests({ role, onClose }: { role: string | null; on
                     </p>
                   )}
                 </div>
-                {g.pool && (
-                  <span className="shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg text-white" style={{ backgroundColor: poolColor(g.pool) }}>
-                    {g.pool}
-                  </span>
-                )}
+                <div className="shrink-0 flex flex-col items-end gap-1">
+                  <CategoryBadge category={catOf(g)} />
+                  {poolKey(g) && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-surface-container text-on-surface-variant max-w-[11rem] truncate">
+                      {hasCategories ? (g.pool || poolKey(g)) : poolKey(g)}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-on-surface-variant">
