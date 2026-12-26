@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { askRegistration, isRegistrationRequired } from '../lib/regGate';
 
 const SMART_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/smart-function`;
 const ANON = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -75,12 +76,16 @@ export default function TableInvite({
   discountPercent,
   onClose,
   onTickets,
+  autoSubmit,
+  regNotice,
 }: {
   code: string;
   ticketType: TableTicketType;
   discountPercent?: number | null;
   onClose: () => void;
   onTickets: () => void;
+  autoSubmit?: boolean;       // сразу после регистрации: код за наличные — сразу получить билеты
+  regNotice?: string;         // пометка в форме регистрации, если её потребует сервер
 }) {
   const tx = TEXTS[pickLang()];
   const isFree = Number(discountPercent) === 100;
@@ -110,7 +115,7 @@ export default function TableInvite({
     return () => { alive = false; };
   }, [method, price, isFree, isBooked]);
 
-  const submit = async () => {
+  const submit = async (retried = false): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
@@ -125,6 +130,12 @@ export default function TableInvite({
         }),
       });
       const data = await res.json().catch(() => ({}));
+      // 📝 Не зарегистрирован → форма регистрации → после успеха сразу повторяем оплату
+      if (!retried && isRegistrationRequired(res.status, data)) {
+        setBusy(false);
+        if (await askRegistration(regNotice)) return submit(true);
+        return;
+      }
       if (!res.ok || data?.success === false) {
         if (data?.code === 'SOLD_OUT' || data?.code === 'PROMO_USED') {
           setBookedNow(true);
@@ -151,6 +162,12 @@ export default function TableInvite({
       setBusy(false);
     }
   };
+
+  // Сразу после регистрации со ссылки «код за наличные» — без лишнего нажатия получаем билеты
+  useEffect(() => {
+    if (autoSubmit && isFree && !isBooked) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const booked = isBooked || bookedNow;
   const total = fee !== null ? price + fee : null;
@@ -180,7 +197,7 @@ export default function TableInvite({
           {booked ? (
             <p className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-300">{tx.booked}</p>
           ) : isFree ? (
-            <button onClick={submit} disabled={busy}
+            <button onClick={() => submit()} disabled={busy}
               className="w-full py-4 rounded-2xl bg-[#F97316] text-white font-headline font-black text-sm tracking-wide active:scale-95 transition-all disabled:opacity-50">
               {busy ? '…' : tx.getTickets}
             </button>
@@ -201,7 +218,7 @@ export default function TableInvite({
               </div>
               {total !== null && <p className="-mt-4 text-right text-[11px] text-zinc-500">{tx.feeNote}</p>}
 
-              <button onClick={submit} disabled={busy}
+              <button onClick={() => submit()} disabled={busy}
                 className="w-full py-4 rounded-2xl bg-[#F97316] text-white font-headline font-black text-sm tracking-wide active:scale-95 transition-all disabled:opacity-50">
                 {busy ? '…' : tx.pay}
               </button>
