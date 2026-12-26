@@ -12,6 +12,7 @@ import TopCurtain from './components/TopCurtain'; // 🌟 Импортируем
 import TicketTransferAccept from './components/TicketTransferAccept';
 import TableInvite, { type TableTicketType } from './components/TableInvite';
 import Registration from './screens/Registration';
+import { setRegistrationOpener } from './lib/regGate';
 import { getStatus } from './lib/registration';
 import { supabase } from './lib/supabaseClient';
 
@@ -33,6 +34,26 @@ export default function App() {
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
   // 🎟 Код из приглашения (startapp=code_<КОД>) — подставляется в окно ввода кода на странице события
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [inviteAutoClaim, setInviteAutoClaim] = useState(false); // бесплатный код из ссылки — сразу выдать билет
+  // 📝 Только что прошли регистрацию при входе по ссылке стола → «код за наличные» выдаём сразу
+  const [justRegistered, setJustRegistered] = useState(false);
+  // 📝 Форма регистрации поверх экрана покупки (сервер ответил REGISTRATION_REQUIRED)
+  const [regPrompt, setRegPrompt] = useState<{ notice?: string; resolve: (ok: boolean) => void } | null>(null);
+
+  // Любой экран покупки может попросить регистрацию: askRegistration() → форма → true после успеха
+  useEffect(() => {
+    setRegistrationOpener((notice?: string) => new Promise<boolean>(resolve => setRegPrompt({ notice, resolve })));
+    return () => setRegistrationOpener(null);
+  }, []);
+
+  // Пометка в форме регистрации при входе по ссылке стола
+  const regLang = (window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code || 'ru').slice(0, 2);
+  const tableName = tableInvite ? (tableInvite.ticketType.name || (tableInvite.ticketType.table_number ? `TABLE ${tableInvite.ticketType.table_number}` : 'TABLE')) : '';
+  const tableRegNotice = tableInvite
+    ? (regLang === 'uk' ? `Щоб забронювати ${tableName}, заповніть дані`
+      : regLang === 'en' ? `To book ${tableName}, please fill in your details`
+      : `Чтобы забронировать ${tableName}, заполните данные`)
+    : undefined;
 
   // Статус регистрации проверяем при каждом старте. Если сервер не ответил — не блокируем вход
   useEffect(() => {
@@ -104,6 +125,8 @@ export default function App() {
         }
         if (!error && data?.valid && data?.event_id) {
           setInviteCode(code);
+          // Бесплатный код (Guest List, YBC, 100%) — после открытия события билет выдаётся сразу
+          setInviteAutoClaim(Number(data.discount_percent) === 100 || data.is_free === true);
           setSelectedEventId(data.event_id);
           setCurrentScreen('event-details');
         } else {
@@ -178,8 +201,18 @@ export default function App() {
     );
   }
 
+  // Регистрация при первом входе. Код из ссылки (стол / бесплатный код) уже сохранён в state —
+  // после регистрации сразу продолжаем: карточка стола или получение билета, без возврата на главную
   if (registered === false) {
-    return <Registration onDone={() => setRegistered(true)} />;
+    return (
+      <Registration
+        notice={tableRegNotice}
+        onDone={() => {
+          setJustRegistered(true);
+          setRegistered(true);
+        }}
+      />
+    );
   }
 
   return (
@@ -199,6 +232,7 @@ export default function App() {
           onNavigate={setCurrentScreen} 
           eventId={selectedEventId} 
           initialCode={inviteCode}
+          initialCodeAutoClaim={inviteAutoClaim}
           onInitialCodeUsed={() => setInviteCode(null)}
         />
       )}
@@ -233,10 +267,28 @@ export default function App() {
           code={tableInvite.code}
           ticketType={tableInvite.ticketType}
           discountPercent={tableInvite.discountPercent}
+          autoSubmit={justRegistered}
+          regNotice={tableRegNotice}
           onClose={() => setTableInvite(null)}
           onTickets={() => {
             setTableInvite(null);
             setCurrentScreen('tickets');
+          }}
+        />
+      )}
+
+      {/* 📝 Сервер потребовал регистрацию при покупке: форма поверх экрана, после успеха покупка повторяется */}
+      {regPrompt && (
+        <Registration
+          notice={regPrompt.notice}
+          onDone={() => {
+            regPrompt.resolve(true);
+            setRegPrompt(null);
+            setRegistered(true);
+          }}
+          onCancel={() => {
+            regPrompt.resolve(false);
+            setRegPrompt(null);
           }}
         />
       )}
