@@ -9,10 +9,11 @@ interface EventDetailsProps {
   onNavigate: (s: Screen) => void;
   eventId?: string | null;
   initialCode?: string | null;          // код из приглашения (startapp=code_<КОД>)
+  initialCodeAutoClaim?: boolean;       // бесплатный код из ссылки — сразу получить билет
   onInitialCodeUsed?: () => void;
 }
 
-export default function EventDetails({ onNavigate, eventId, initialCode, onInitialCodeUsed }: EventDetailsProps) {
+export default function EventDetails({ onNavigate, eventId, initialCode, initialCodeAutoClaim, onInitialCodeUsed }: EventDetailsProps) {
   const { t, i18n } = useTranslation();
   const { purchaseTicket, loading: purchaseLoading, error: purchaseError } = usePurchaseTicket();
   
@@ -41,6 +42,8 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
     setPromoStatus('none');
     setShowModal(true);
     onInitialCodeUsed?.();
+    // Бесплатный код (Guest List, YBC…) — сразу получаем билет, без нажатия «Применить»
+    if (initialCodeAutoClaim) executeGuestlistPurchase(initialCode, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCode, event]);
 
@@ -125,12 +128,12 @@ export default function EventDetails({ onNavigate, eventId, initialCode, onIniti
     }
   };
 
-  const executeGuestlistPurchase = async (validCode: string) => {
+  const executeGuestlistPurchase = async (validCode: string, forceCodeOnly = false) => {
     if (window.Telegram?.WebApp?.BackButton) {
       window.Telegram.WebApp.BackButton.hide();
     }
     // В режиме «У меня есть код» ticket_type_id не передаём — бэкенд определяет тип билета по коду
-    const data = await purchaseTicket(codeMode ? null : (selectedCat?.current?.id ?? event.ticket_type_id), 1, validCode, { eventId: event.id });
+    const data = await purchaseTicket((codeMode || forceCodeOnly) ? null : (selectedCat?.current?.id ?? event.ticket_type_id), 1, validCode, { eventId: event.id });
     if (data) {
       setShowModal(false);
       if (data.checkout_url && !data.is_free) {
