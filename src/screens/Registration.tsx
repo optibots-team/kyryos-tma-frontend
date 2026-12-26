@@ -6,7 +6,11 @@ import {
 } from '../lib/registration';
 
 // Экран «Прежде чем начнём» — показывается перед входом в приложение, пока не зарегистрирован
-export default function Registration({ onDone }: { onDone: () => void }) {
+export default function Registration({ onDone, notice, onCancel }: {
+  onDone: () => void;
+  notice?: string | null;      // пометка сверху, например «Чтобы забронировать TABLE 2, заполните данные»
+  onCancel?: () => void;       // крестик — когда форма открыта поверх экрана покупки
+}) {
   const { i18n } = useTranslation();
   const tx = regTexts(i18n.language);
   const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
@@ -68,8 +72,19 @@ export default function Registration({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="fixed inset-0 z-[200] bg-background overflow-y-auto">
-      <div className="max-w-md mx-auto px-6 pt-[calc(2.5rem+var(--safe-top))] pb-12 space-y-5">
+      <div className="relative max-w-md mx-auto px-6 pt-[calc(2.5rem+var(--safe-top))] pb-12 space-y-5">
+        {onCancel && (
+          <button onClick={onCancel} aria-label="Close"
+            className="absolute right-5 top-[calc(1.25rem+var(--safe-top))] w-10 h-10 rounded-full bg-surface border border-outline-variant/40 flex items-center justify-center text-on-surface active:scale-95">
+            ✕
+          </button>
+        )}
         <img src="/logo.png" alt="Kyrios Logo" className="h-[55px] w-auto object-contain dark:invert mx-auto" />
+        {notice && (
+          <p role="status" className="rounded-2xl border border-[#A50021]/40 bg-[#A50021]/10 px-4 py-3 text-sm font-bold text-on-surface text-center">
+            {notice}
+          </p>
+        )}
         <div className="text-center space-y-1">
           <h1 className="font-headline font-black text-2xl text-on-surface">{tx.title}</h1>
           <p className="text-sm text-on-surface-variant">{tx.subtitle}</p>
