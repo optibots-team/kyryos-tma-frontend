@@ -5,6 +5,7 @@ import { Screen } from '../App';
 import { Send } from 'lucide-react';
 import QRCode from 'react-qr-code';
 import { fetchMyTickets } from '../lib/myTickets';
+import { fmtZl } from '../components/TableInvite';
 import { TRANSFER_ENABLED, createTransfer, cancelTransfer, openShare, transferTexts, notify } from '../lib/ticketTransfer';
 
 // 🎫 Категория доступа на билете (приходит из tickets_full.access_category).
@@ -45,6 +46,14 @@ const getAccessCategory = (v: unknown): AccessCategory | null => {
 
 // UUID билета: в tickets_full поле называется ticket_id (запасные варианты — id / ticketId)
 const tid = (tk: any): string => tk?.ticket_id ?? tk?.id ?? tk?.ticketId;
+
+// 🪑 Билет стола: table_label ("TABLE 2") приходит из my-tickets, у обычных билетов — null
+const isTableTicket = (tk: any) => !!tk?.table_label || String(tk?.ticket_category || '').toLowerCase() === 'table';
+const TABLE_TEXTS: Record<string, { guests: (n: number) => string; table: string; deposit: string }> = {
+  ru: { guests: n => `${n} гостей`, table: 'Стол', deposit: 'депозит' },
+  ua: { guests: n => `${n} гостей`, table: 'Стіл', deposit: 'депозит' },
+  en: { guests: n => `${n} guests`, table: 'Table', deposit: 'deposit' },
+};
 
 // 💳 Тексты экрана «Билет оформляется…» после оплаты (RU/EN/UA)
 const PAY_TEXTS: Record<string, { pending: string; ready: string; slow: string }> = {
@@ -192,7 +201,9 @@ export default function Tickets({
   // Использованные и прошедшие (is_expired) билеты выносим в отдельный блок «Прошедшие»
   const isTicketPast = (tk: any) => tk.status === 'used' || tk.is_expired === true;
   const activeTickets = tickets.filter(tk => !isTicketPast(tk));
-  const expandedCategory = getAccessCategory(tickets.find(tk => tk.ticket_code === expandedQr)?.access_category);
+  const expandedTicket = tickets.find(tk => tk.ticket_code === expandedQr);
+  const expandedCategory = getAccessCategory(expandedTicket?.access_category);
+  const tt = TABLE_TEXTS[lang] || TABLE_TEXTS.ru;
   const pastTickets = tickets
     .filter(isTicketPast)
     .sort((a, b) => new Date(b.event_date).getTime() - new Date(a.event_date).getTime());
@@ -216,9 +227,21 @@ export default function Tickets({
         style={{ animationDelay: `${index * 100}ms` }}
       >
         {/* 🎫 Заметная цветная полоса с категорией доступа (FAN / YBC / TABLE) */}
-        {accessCategory && (
+        {accessCategory && !isTableTicket(ticket) && (
           <div className={`${ACCESS_STYLES[accessCategory].bar} text-center py-3 font-headline font-black text-lg tracking-[0.35em] uppercase`}>
             {accessCategory}
+          </div>
+        )}
+        {/* 🪑 Билет стола: крупно «TABLE 2», под ним зоны и стоимость стола */}
+        {isTableTicket(ticket) && (
+          <div className={`${isActive ? 'bg-[#F97316] text-white' : 'bg-surface-container text-on-surface'} text-center py-4 px-4`}>
+            <p className="font-headline font-black text-3xl tracking-[0.15em] uppercase">{ticket.table_label || 'TABLE'}</p>
+            <p className="text-xs font-black tracking-[0.25em] mt-1">FAN + BACKSTAGE</p>
+            {(ticket.table_price || ticket.table_deposit) && (
+              <p className="text-xs font-bold mt-1.5 opacity-90">
+                {tt.table} {fmtZl(ticket.table_price)}{ticket.table_deposit ? ` · ${tt.deposit} ${fmtZl(ticket.table_deposit)}` : ''}
+              </p>
+            )}
           </div>
         )}
 
@@ -468,7 +491,37 @@ export default function Tickets({
           </div>
         ) : (
           <div className="space-y-6">
-            {activeTickets.map(renderTicketCard)}
+            {/* 🪑 Билеты стола одного заказа — одним блоком «TABLE 2 · 6 гостей», у каждого своя кнопка «Передать» */}
+            {(() => {
+              const out: any[] = [];
+              const seen = new Set<string>();
+              let idx = 0;
+              for (const tk of activeTickets) {
+                if (isTableTicket(tk) && tk.order_id) {
+                  const key = String(tk.order_id);
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  const group = activeTickets.filter(x => isTableTicket(x) && String(x.order_id) === key);
+                  const first = group[0];
+                  out.push(
+                    <section key={`table-${key}`} className="rounded-[2.25rem] border-2 border-[#F97316]/50 p-3 space-y-4">
+                      <div className="px-3 pt-2">
+                        <p className="font-headline font-black text-2xl text-on-surface">
+                          {first.table_label || 'TABLE'} · {tt.guests(first.table_guests || group.length)}
+                        </p>
+                        <p className="text-xs font-bold text-on-surface-variant mt-0.5">
+                          FAN + BACKSTAGE{first.table_price ? ` · ${tt.table} ${fmtZl(first.table_price)}` : ''}{first.table_deposit ? ` · ${tt.deposit} ${fmtZl(first.table_deposit)}` : ''}
+                        </p>
+                      </div>
+                      {group.map(g => renderTicketCard(g, idx++))}
+                    </section>
+                  );
+                } else {
+                  out.push(renderTicketCard(tk, idx++));
+                }
+              }
+              return out;
+            })()}
 
             {pastTickets.length > 0 && (
               <>
@@ -495,7 +548,10 @@ export default function Tickets({
             {/* 🎫 Категория доступа крупно сверху развёрнутого билета */}
             {expandedCategory && (
               <div className={`${ACCESS_STYLES[expandedCategory].expandedBar} text-center pt-[calc(1rem+var(--safe-top))] pb-4 font-headline font-black text-4xl tracking-[0.3em] uppercase`}>
-                {expandedCategory}
+                {expandedTicket?.table_label || expandedCategory}
+                {expandedTicket?.table_label && (
+                  <span className="block mt-1 text-sm tracking-[0.2em]">FAN + BACKSTAGE</span>
+                )}
               </div>
             )}
             <div className="flex-1 flex flex-col items-center justify-center p-8">
