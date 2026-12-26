@@ -10,6 +10,7 @@ import { AdminScanner } from './AdminScanner';
 import BottomNav from './components/BottomNav';
 import TopCurtain from './components/TopCurtain'; // 🌟 Импортируем верхнюю шторку Этапа 4
 import TicketTransferAccept from './components/TicketTransferAccept';
+import TableInvite, { type TableTicketType } from './components/TableInvite';
 import Registration from './screens/Registration';
 import { getStatus } from './lib/registration';
 import { supabase } from './lib/supabaseClient';
@@ -22,6 +23,8 @@ export default function App() {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   // 🎁 Код передачи билета из ссылки startapp=tr_<код>
   const [transferCode, setTransferCode] = useState<string | null>(null);
+  // 🪑 Стол по ссылке с кодом (startapp=code_TABLE2-XXXXX): карточка стола с оплатой
+  const [tableInvite, setTableInvite] = useState<{ code: string; ticketType: TableTicketType; discountPercent: number | null } | null>(null);
   // 📝 Регистрация при первом входе: null — проверяем статус, false — показать экран «Прежде чем начнём», true — всё ок
   const [registered, setRegistered] = useState<boolean | null>(null);
   // 👤 Ответ update-profile → status (профиль, баллы, роль). Профиль рисуется из него сразу, без второго запроса
@@ -94,6 +97,11 @@ export default function App() {
     if (startParam && startParam.startsWith('code_')) {
       const code = startParam.slice(5).trim().toUpperCase();
       supabase.rpc('validate_promo', { p_code: code }).then(({ data, error }) => {
+        // 🪑 Код стола → карточка стола (и когда стол уже забронирован: seats_left = 0)
+        if (!error && String(data?.ticket_type?.category || '').toLowerCase() === 'table') {
+          setTableInvite({ code, ticketType: data.ticket_type, discountPercent: data.discount_percent ?? null });
+          return;
+        }
         if (!error && data?.valid && data?.event_id) {
           setInviteCode(code);
           setSelectedEventId(data.event_id);
@@ -220,6 +228,19 @@ export default function App() {
         <AdminPanel onNavigate={setCurrentScreen} userRole={userRole} />
       )}
       
+      {tableInvite && (
+        <TableInvite
+          code={tableInvite.code}
+          ticketType={tableInvite.ticketType}
+          discountPercent={tableInvite.discountPercent}
+          onClose={() => setTableInvite(null)}
+          onTickets={() => {
+            setTableInvite(null);
+            setCurrentScreen('tickets');
+          }}
+        />
+      )}
+
       {transferCode && (
         <TicketTransferAccept
           code={transferCode}
