@@ -23,7 +23,15 @@ interface ScanResult {
   state: ScanState;
   message?: string;
   accessCategory?: AccessCategory | null;
+  tableLabel?: string | null;     // 🪑 «TABLE 2» — номер стола из scan-ticket
+  accessZones?: string[] | null;  // зоны доступа стола: ["FAN","BACKSTAGE"]
 }
+
+// 🪑 Номер стола и зоны из ответа scan-ticket (и при успехе, и при «уже использован»)
+const tableInfo = (data: any) => ({
+  tableLabel: data?.table_label || (data?.table_number ? `TABLE ${data.table_number}` : null),
+  accessZones: Array.isArray(data?.access_zones) ? data.access_zones : null,
+})
 
 function parseAccessCategory(v: unknown): AccessCategory | null {
   const s = typeof v === 'string' ? v.trim().toUpperCase() : '';
@@ -147,7 +155,8 @@ function ScannerView({ userRole }: { userRole: UserRole }) {
         setScanResult({ 
           state: 'success', 
           message: successMessage,
-          accessCategory: category
+          accessCategory: category,
+          ...tableInfo(result),
         });
       } else {
         const errMsg: string = result.error || result.message || 'Invalid or inactive ticket';
@@ -282,13 +291,14 @@ function ScannerView({ userRole }: { userRole: UserRole }) {
 function buildErrorResult(message: string, data?: any): ScanResult {
   // Категория приходит и в ошибке «Ticket already used» — показываем её тоже
   const accessCategory = parseAccessCategory(data?.access_category);
+  const table = tableInfo(data);
   if (data?.ticket_expired === true || /event is over/i.test(message)) {
-    return { state: 'expired', message, accessCategory };
+    return { state: 'expired', message, accessCategory, ...table };
   }
   if (/wrong event/i.test(message)) {
-    return { state: 'wrong_event', message, accessCategory };
+    return { state: 'wrong_event', message, accessCategory, ...table };
   }
-  return { state: 'error', message, accessCategory };
+  return { state: 'error', message, accessCategory, ...table };
 }
 
 // ---- Sub-components -----------------------------------------
@@ -302,7 +312,18 @@ const CATEGORY_BANNER_STYLES: Record<AccessCategory, string> = {
   TABLE: 'bg-[#F97316] text-white',
 }
 
-function CategoryBanner({ category }: { category?: AccessCategory | null }) {
+function CategoryBanner({ category, tableLabel, zones }: { category?: AccessCategory | null; tableLabel?: string | null; zones?: string[] | null }) {
+  // 🪑 Стол: крупно «TABLE 2» и отдельной плашкой зоны доступа — контролёр сразу видит стол
+  if (tableLabel) {
+    return (
+      <div className="w-full rounded-2xl mb-4 overflow-hidden ring-4 ring-white/80 shadow-[0_0_30px_rgba(255,255,255,0.25)]">
+        <div className="bg-[#F97316] text-white text-center py-5 font-black text-5xl tracking-[0.12em] uppercase">{tableLabel}</div>
+        <div className="bg-[#C2570C] text-white text-center py-2.5 font-black text-lg tracking-[0.2em] uppercase">
+          {(zones && zones.length ? zones : ['FAN', 'BACKSTAGE']).join(' + ')}
+        </div>
+      </div>
+    )
+  }
   if (!category) return null
   return (
     <div className={`${CATEGORY_BANNER_STYLES[category]} w-full rounded-2xl py-5 mb-4 text-center font-black text-4xl tracking-[0.2em] uppercase ring-4 ring-white/80 shadow-[0_0_30px_rgba(255,255,255,0.25)]`}>
@@ -334,7 +355,7 @@ function ResultDisplay({ result }: { result: ScanResult }) {
     const isTable = result.accessCategory === 'TABLE'
     return (
       <div className={`w-full px-5 py-6 rounded-2xl text-center animate-in zoom-in-95 duration-200 ${isTable ? 'bg-[#F97316]/25 border-2 border-[#F97316]' : 'bg-emerald-500/20 border border-emerald-500/40'}`}>
-        <CategoryBanner category={result.accessCategory} />
+        <CategoryBanner category={result.accessCategory} tableLabel={result.tableLabel} zones={result.accessZones} />
         <div className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-3 ${isTable ? 'bg-[#F97316] shadow-[0_0_20px_rgba(249,115,22,0.5)]' : 'bg-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.4)]'}`}>
           <span className="text-white text-3xl font-bold">✓</span>
         </div>
@@ -348,7 +369,7 @@ function ResultDisplay({ result }: { result: ScanResult }) {
   if (result.state === 'expired') {
     return (
       <div className="w-full px-5 py-6 rounded-2xl text-center bg-violet-500/20 border-2 border-violet-400/60 animate-in zoom-in-95 duration-200">
-        <CategoryBanner category={result.accessCategory} />
+        <CategoryBanner category={result.accessCategory} tableLabel={result.tableLabel} zones={result.accessZones} />
         <div className="w-16 h-16 mx-auto bg-violet-500 rounded-full flex items-center justify-center mb-3 shadow-[0_0_20px_rgba(139,92,246,0.5)]">
           <span className="text-white text-3xl font-bold">⏱</span>
         </div>
@@ -363,7 +384,7 @@ function ResultDisplay({ result }: { result: ScanResult }) {
   if (result.state === 'wrong_event') {
     return (
       <div className="w-full px-5 py-6 rounded-2xl text-center bg-amber-500/20 border-2 border-amber-400/60 animate-in zoom-in-95 duration-200">
-        <CategoryBanner category={result.accessCategory} />
+        <CategoryBanner category={result.accessCategory} tableLabel={result.tableLabel} zones={result.accessZones} />
         <div className="w-16 h-16 mx-auto bg-amber-500 rounded-full flex items-center justify-center mb-3 shadow-[0_0_20px_rgba(245,158,11,0.5)]">
           <span className="text-white text-3xl font-bold">⚠</span>
         </div>
@@ -375,7 +396,7 @@ function ResultDisplay({ result }: { result: ScanResult }) {
 
   return (
     <div className="w-full px-5 py-6 rounded-2xl text-center bg-red-500/20 border border-red-500/40 animate-in zoom-in-95 duration-200">
-      <CategoryBanner category={result.accessCategory} />
+      <CategoryBanner category={result.accessCategory} tableLabel={result.tableLabel} zones={result.accessZones} />
       <div className="w-16 h-16 mx-auto bg-red-500 rounded-full flex items-center justify-center mb-3 shadow-[0_0_20px_rgba(239,68,68,0.4)]">
         <span className="text-white text-3xl font-bold">✕</span>
       </div>
